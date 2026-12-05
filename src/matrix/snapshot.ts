@@ -269,7 +269,7 @@ function opencodeCells(
  */
 export const SNAPSHOT: CapabilitySnapshot = {
   schemaVersion: 1,
-  renderer: { name: 'rulesync', version: '43.20.0' },
+  renderer: { name: 'rulesync', version: '43.20.1' },
   targets: [
     {
       id: DEFAULT_TARGET,
