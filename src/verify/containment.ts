@@ -294,7 +294,7 @@ function permissionRecords(value: unknown): Array<Record<string, string>> | unde
 }
 
 /**
- * The V2 (`opencode`) per-agent file. Measured at rulesync 43.14.0: the
+ * The V2 (`opencode`) per-agent file. Measured at rulesync 43.20.0: the
  * frontmatter is `description`, `mode`, `model` (when declared) and
  * `permissions` (when the persona declares one), with no `name` key — OpenCode
  * 2.x names the agent from the file, and a stray V1 field would make the file
@@ -344,7 +344,7 @@ function verifyOpencodeV2Agent(
 }
 
 /**
- * The V1 (`opencodev1`) per-agent file. Measured at rulesync 43.14.0: the
+ * The V1 (`opencodev1`) per-agent file. Measured at rulesync 43.20.0: the
  * frontmatter is `name`, `description`, `mode`, `model` (when declared) and the
  * per-tool `permission` map (when the persona declares one). `temperature` and
  * `tools` are V1 keys this product does not author, so they must never appear;
@@ -493,7 +493,7 @@ function expectedOpencodeMcpServers(
 
 /**
  * The `.mcp.json` server map the Claude Code adapter emits. Measured at
- * rulesync 43.14.0: `stdio` keeps a string `command`, an `args` array and an
+ * rulesync 43.20.0: `stdio` keeps a string `command`, an `args` array and an
  * `env` map; `http` keeps its `url` and `headers`; and the canonical `${NAME}`
  * reference is carried verbatim rather than rewritten to `{env:NAME}`.
  */
@@ -646,7 +646,7 @@ const HOOK_EVENT_BY_PHASE: Record<string, string> = {
 
 /**
  * The Claude Code event name for each declared phase, measured at rulesync
- * 43.14.0. The renderer writes the PascalCase event under `.claude/settings.json`
+ * 43.20.0. The renderer writes the PascalCase event under `.claude/settings.json`
  * `hooks`; the OpenCode targets use the same canonical map in their plugin.
  */
 const CLAUDE_HOOK_EVENT_BY_PHASE: Record<string, string> = {
@@ -673,7 +673,7 @@ type HookAnchorPattern = {
 
 /**
  * The V2 (`opencode`) plugin's registration anchors, measured at rulesync
- * 43.14.0: a tool hook (`ctx.tool.hook("execute.before"|"execute.after", ...)`)
+ * 43.20.0: a tool hook (`ctx.tool.hook("execute.before"|"execute.after", ...)`)
  * and an event hook whose `label: "<event>"` has no tool anchor.
  */
 const OPENCODE_V2_HOOK_ANCHORS: readonly HookAnchorPattern[] = [
@@ -688,7 +688,7 @@ const OPENCODE_V2_HOOK_ANCHORS: readonly HookAnchorPattern[] = [
 
 /**
  * The V1 (`opencodev1`) `RulesyncHooksPlugin` registration anchors, measured at
- * rulesync 43.14.0: the returned object keys `"tool.execute.before"` and
+ * rulesync 43.20.0: the returned object keys `"tool.execute.before"` and
  * `"tool.execute.after"`, and the event-loop branches
  * `event.type === "session.created"` / `event.type === "session.idle"`. The
  * V1 plugin also carries `label: "sessionStart"|"stop"|"postToolUse"` inside
@@ -709,7 +709,7 @@ const OPENCODE_V1_HOOK_ANCHORS: readonly HookAnchorPattern[] = [
 /**
  * The canonical (Claude Code) tool names rulesync rewrites inside a hook
  * matcher, and the id each OpenCode target reports at run time. Measured at
- * rulesync 43.14.0: OpenCode 1.x reports `read`/`write`/`edit` and calls its
+ * rulesync 43.20.0: OpenCode 1.x reports `read`/`write`/`edit` and calls its
  * shell tool `bash`, while OpenCode 2.x calls the same tool `shell`.
  */
 const OPENCODE_V1_HOOK_TOOL_NAMES: Readonly<Record<string, string>> = {
@@ -732,7 +732,7 @@ function opencodeHookToolNames(target: OpencodeTarget): Readonly<Record<string, 
 }
 
 /**
- * rulesync's whole-name tokenisation of a matcher, measured at 43.14.0: escapes
+ * rulesync's whole-name tokenisation of a matcher, measured at 43.20.0: escapes
  * and character classes are skipped, and a name is only a name at a word
  * boundary (or after an escaped word character).
  */
@@ -754,7 +754,7 @@ function replaceMatcherNames(matcher: string, names: Readonly<Record<string, str
 const PLAIN_TOOL_NAME_MATCHER = /^[A-Za-z0-9_]+(?:\|[A-Za-z0-9_]+)*$/;
 
 /**
- * The matcher rulesync emits for a declared one, measured at 43.14.0. Canonical
+ * The matcher rulesync emits for a declared one, measured at 43.20.0. Canonical
  * tool names are translated to the target's ids, and a pure name-list matcher
  * is anchored as `^(?:...)$` so `write` does not also match `todowrite`; a
  * regex-style matcher, or one with no translated name, is written as declared.
@@ -1019,7 +1019,7 @@ function parseJsonObject(text: string, subject: string): Record<string, unknown>
 
 /**
  * The `.claude/settings.json` `hooks` map the renderer emits for the carried
- * hooks. Measured at rulesync 43.14.0: the event is PascalCase, and each entry
+ * hooks. Measured at rulesync 43.20.0: the event is PascalCase, and each entry
  * is `{ matcher?, hooks: [{ type: "command", command }] }`. Only `hooks` is
  * owned; `$schema` and `permissions` are the user's keys and are never compared.
  */

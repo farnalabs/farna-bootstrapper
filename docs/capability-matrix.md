@@ -11,7 +11,7 @@ proves a refusal. The harness remains the authority on runtime behaviour.
 `unknown` is never a tick. A cell marked `[?]` was not measured, and an id in the not-measured
 list below carries no capability claim at all.
 
-Generated from farna-bootstrapper 0.3.0 against renderer rulesync 43.14.0, matrix schema version 1.
+Generated from farna-bootstrapper 0.3.0 against renderer rulesync 43.20.0, matrix schema version 1.
 
 ## Emissions
 
@@ -128,8 +128,8 @@ that `report` does not print, and CI runs
 
 ## Not measured
 
-This list names the renderer's 68 target ids that have no measured row, out of the
-71 ids the pinned renderer accepts. It makes no capability claim: the
+This list names the renderer's 78 target ids that have no measured row, out of the
+81 ids the pinned renderer accepts. It makes no capability claim: the
 renderer accepting an id is not evidence that this build renders, verifies or describes
 anything for it. One harness can have several ids (for example `opencode` and `opencodev1`),
 so this is a count of ids, not a count of harnesses.
@@ -145,6 +145,7 @@ so this is a count of ids, not a count of harnesses.
 - `augmentcode`
 - `augmentcode-legacy`
 - `augmentcode-plugin`
+- `bb`
 - `bob`
 - `claudecode-legacy`
 - `claudecode-plugin`
@@ -161,15 +162,18 @@ so this is a count of ids, not a count of harnesses.
 - `crush`
 - `cursor`
 - `deepagents`
+- `deepcode`
 - `devin`
 - `devin-plugin`
 - `dsh`
 - `factorydroid`
 - `firebender`
+- `gajaecode`
 - `gitlabduo`
 - `goose`
-- `grokcli`
+- `grokbuild`
 - `hermesagent`
+- `jcode`
 - `junie`
 - `kilo`
 - `kimi-code`
@@ -178,13 +182,17 @@ so this is a count of ids, not a count of harnesses.
 - `kiro-cli`
 - `kiro-ide`
 - `lettacode`
+- `maki`
 - `mimocode`
 - `musecode`
 - `omp`
+- `openbitfun`
 - `openclaw`
+- `openhands`
 - `pi`
 - `pool`
 - `qoder`
+- `qodercn`
 - `qwencode`
 - `reasonix`
 - `replit`
@@ -192,6 +200,7 @@ so this is a count of ids, not a count of harnesses.
 - `rovodev`
 - `tabnine`
 - `takt`
+- `theia`
 - `trae`
 - `vibe`
 - `vibe-plugin`
@@ -201,6 +210,7 @@ so this is a count of ids, not a count of harnesses.
 - `zcode`
 - `zcode-plugin`
 - `zed`
+- `zero`
 - `zoocode`
 
 ---
