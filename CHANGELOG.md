@@ -8,6 +8,29 @@ release may contain a breaking change; every change of that kind is listed under
 
 ## [Unreleased]
 
+### Changed
+
+- **Renderer pin moved to `rulesync` 43.20.0** (from `43.14.0`). One emitted artefact changes: the
+  V1 OpenCode hooks plugin (`.opencode/plugins/rulesync-hooks.js`). Its command runner now carries a
+  `postToolUse` command's `echo: "stdout"` output: a hook that declares `echo: "stdout"` has its
+  stdout written through to the host and its stderr written to the host when it times out, and its
+  `stdout`/`stderr` streams are read only when the declared `echo` asks for them. This follows
+  rulesync's `postToolUse` output plumbing; the `preToolUse`, `sessionStart` and blocking paths keep
+  their previous shapes. The V2 OpenCode plugin carries the same command-runner change but is not
+  byte-pinned by a golden; every other emitted artefact (the V1 and V2 agent files, the V1
+  `opencode.jsonc`, the commands, the skills and the `claudecode` golden) is byte-identical. The
+  committed dogfood output is regenerated, and `.farna/lock.json` changes only in its recorded
+  renderer version and integrity; its schema stays version 2. The generated capability page is
+  regenerated because the renderer now accepts 81 target ids (up from 71); the new ids are listed as
+  not measured and none is adopted.
+
+### Security
+
+- **The transitive `cross-spawn` dependency moved to 7.1.2.** The previous 7.0.6 lockfile entry was
+  in the window covered by the critical command-injection advisories (GHSA-ghv9-86vm-4v8m,
+  GHSA-m6qr-m48x-3xhh and GHSA-w3gc-668g-rf8f). No manifest range changed; the lockfile now records
+  the patched version.
+
 ### Removed
 
 - **`W118_PERSONA_FLAG_NOT_APPLIED` was removed.** It could never be emitted, because every supported
