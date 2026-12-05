@@ -3,8 +3,9 @@ import { loadConfig } from '../config/load.js';
 import type { Config } from '../config/schema.js';
 import { configuredTargets } from '../config/targets.js';
 import { DEFAULT_TARGET, LOCK_PATH, type SupportedTarget } from '../core/constants.js';
-import { rendererMismatch } from '../core/errors.js';
+import { invalidConfig, rendererMismatch } from '../core/errors.js';
 import { compareCodepoints, sha256Hex } from '../core/json.js';
+import { assertGuidanceCeiling, guidanceFiles } from '../guidance/emit.js';
 import {
   buildLockfile,
   type LockfileRenderer,
@@ -209,9 +210,28 @@ export async function prepareTarget(
     // committed, never a second read of a stage a renderer could still touch.
     const verified = await verifyRender(source, render, stage.outputRoot);
 
-    const files: RenderedFile[] = [...verified.entries()]
+    // Guidance is not a renderer artefact: this build writes it directly from
+    // the resolved source, so it can never be a shared workspace block the
+    // renderer emits for every persona, and an agent-mode source can never
+    // reach this point with a guidance unit.
+    assertGuidanceCeiling(source);
+    const guidance = guidanceFiles(source);
+    const rendererFiles: RenderedFile[] = [...verified.entries()]
       .map(([path, bytes]) => annotateOwnership({ path, bytes }))
       .sort((a, b) => compareCodepoints(a.path, b.path));
+    const planned = new Set(rendererFiles.map((file) => file.path));
+    for (const file of guidance) {
+      if (planned.has(file.path)) {
+        throw invalidConfig(`guidance output ${file.path} collides with a renderer artefact`, {
+          subject: file.path,
+          action:
+            'rename the guidance unit or remove the renderer artefact; a managed path has one owner',
+        });
+      }
+    }
+    const files: RenderedFile[] = [...rendererFiles, ...guidance].sort((a, b) =>
+      compareCodepoints(a.path, b.path),
+    );
     return { source, files, warnings };
   });
 }
@@ -239,6 +259,19 @@ export async function prepareRender(
   const targets: PreparedTarget[] = [];
   for (const target of configuredTargets(config)) {
     targets.push(await prepareTarget(renderer, config, tree, target, selection));
+  }
+
+  // Guidance is one workspace profile: the root instruction file has one owner.
+  // Two configured targets would each resolve their own live persona and race
+  // for the same root, so this slice refuses the combination rather than
+  // silently letting one target's guidance win.
+  const withGuidance = targets.filter((target) => target.source.guidance.length > 0);
+  if (withGuidance.length > 0 && targets.length > 1) {
+    throw invalidConfig('guidance requires exactly one configured target in this slice', {
+      subject: '.farna/config.jsonc',
+      action:
+        'remove the other targets, or remove the guidance references; a root guidance surface has one owning profile',
+    });
   }
 
   // The lockfile records source-derived state only. A renderer-level warning

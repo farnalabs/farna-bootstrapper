@@ -6,6 +6,9 @@ import type { WarningCode } from '../core/constants.js';
 import {
   COMMAND_FILE_EXT,
   COMMANDS_DIR,
+  GUIDANCE_DIR,
+  GUIDANCE_FILE_EXT,
+  type GuidanceLoad,
   HOOKS_DIR,
   isOsMetadataName,
   MCP_DIR,
@@ -30,6 +33,8 @@ import { splitFrontmatter } from './frontmatter.js';
 import {
   type CommandFrontmatter,
   commandFrontmatterSchema,
+  type GuidanceFrontmatter,
+  guidanceFrontmatterSchema,
   type HookDeclaration,
   hookSchema,
   type McpDeclaration,
@@ -98,6 +103,23 @@ export type SkillResource = {
   sha256: string;
 };
 
+export type GuidanceResource = {
+  kind: 'guidance';
+  id: string;
+  displayName: string;
+  load: GuidanceLoad;
+  /** Empty for an always-on unit; at least one entry for a scoped unit. */
+  scope: string[];
+  /** The non-scopable safety spine. Always `load: always` and no scope. */
+  safety: boolean;
+  /** Normalised body: LF endings, boundary newlines removed, one trailing newline. */
+  body: string;
+  /** Repository-relative path, for messages. */
+  path: string;
+  /** Content digest, for duplicate-id detection and the resolved record. */
+  sha256: string;
+};
+
 export type McpResource = {
   kind: 'mcp';
   id: string;
@@ -146,6 +168,7 @@ export type SourceTree = {
   skills: SkillResource[];
   commands: CommandResource[];
   hooks: HookResource[];
+  guidance: GuidanceResource[];
 };
 
 function relative(...segments: string[]): string {
@@ -217,6 +240,7 @@ const SUPPORTED_RESOURCE_DIRS: readonly string[] = [
   SKILLS_DIR,
   COMMANDS_DIR,
   HOOKS_DIR,
+  GUIDANCE_DIR,
 ];
 
 async function assertSupportedResourceDirs(repoRoot: string): Promise<void> {
@@ -873,6 +897,116 @@ async function loadHooks(repoRoot: string): Promise<HookResource[]> {
   return dedupeById('hook', hooks);
 }
 
+/**
+ * Normalise a guidance body to the bytes this build emits: LF endings, no
+ * boundary blank lines, exactly one trailing newline. Determinism is a
+ * correctness property here: two runs over one source must produce identical
+ * bytes, and a CRLF checkout must not change the emitted file.
+ */
+export function normaliseGuidanceBody(body: string): string {
+  return `${body.replace(/\r\n/g, '\n').replace(/^\n+/, '').replace(/\n+$/, '')}\n`;
+}
+
+/** Strip the punctuation a token picks up in prose, so the detector sees the token itself. */
+function guidanceToken(candidate: string): string {
+  return candidate.replace(/^[`"'([{<]+/, '').replace(/[`"'\])}>.,;:!?]+$/, '');
+}
+
+/**
+ * Refuse a credential-shaped literal in a guidance body without echoing it.
+ * Guidance is written into an always-on or scoped instruction file, so a real
+ * token pasted into prose would be committed; the refusal names the unit and
+ * the line, never the value.
+ */
+function assertGuidanceSecretFree(id: string, path: string, body: string): void {
+  const lines = body.split('\n');
+  for (const [index, line] of lines.entries()) {
+    for (const raw of line.split(/\s+/)) {
+      const token = guidanceToken(raw);
+      if (token.length === 0 || !looksSecretShaped(token)) {
+        continue;
+      }
+      throw secretLiteral(`guidance/${id} line ${index + 1} contains a credential-shaped literal`, {
+        subject: path,
+        action:
+          'replace the literal with a reference; a guidance body is committed verbatim and this tool never echoes the value',
+      });
+    }
+  }
+}
+
+async function loadGuidance(repoRoot: string): Promise<GuidanceResource[]> {
+  const dirRelative = relative(RESOURCES_DIR, GUIDANCE_DIR);
+  const entries = await listEntries(
+    join(repoRoot, ROOT_DIR, RESOURCES_DIR, GUIDANCE_DIR),
+    dirRelative,
+    { optional: true },
+  );
+  const guidance: GuidanceResource[] = [];
+  for (const entry of entries) {
+    const name = entry.name;
+    const path = `${dirRelative}/${name}`;
+    if (!entry.isFile()) {
+      throw invalidConfig('unexpected entry in resources/guidance/', {
+        subject: path,
+        action: `a guidance unit is one ${GUIDANCE_FILE_EXT} file named after its id`,
+      });
+    }
+    if (!name.endsWith(GUIDANCE_FILE_EXT)) {
+      throw invalidConfig('unexpected file in resources/guidance/', {
+        subject: path,
+        action: `guidance files use the ${GUIDANCE_FILE_EXT} extension`,
+      });
+    }
+    const text = await readUtf8File(
+      join(repoRoot, ROOT_DIR, RESOURCES_DIR, GUIDANCE_DIR, name),
+      path,
+      { action: 'make the guidance file readable and re-run generate' },
+    );
+    const frontmatter = splitFrontmatter(text, path);
+    const raw = parseYamlStrict(frontmatter.text, { subject: `${path}:frontmatter` });
+    let parsed: GuidanceFrontmatter;
+    try {
+      parsed = guidanceFrontmatterSchema.parse(raw);
+    } catch (error) {
+      if (error instanceof ZodError) {
+        throw invalidConfig(describeZodError(error), {
+          subject: `${path}:frontmatter`,
+        });
+      }
+      throw error;
+    }
+    const stem = name.slice(0, -GUIDANCE_FILE_EXT.length);
+    if (parsed.id !== stem) {
+      throw invalidConfig(`id "${parsed.id}" does not match the file name "${stem}"`, {
+        subject: path,
+        action: 'rename the file or change the id',
+      });
+    }
+    if (frontmatter.body.trim() === '') {
+      throw invalidConfig('guidance body is empty', {
+        subject: path,
+        action: 'add the guidance text after the closing frontmatter delimiter',
+      });
+    }
+    const body = normaliseGuidanceBody(frontmatter.body);
+    assertGuidanceSecretFree(parsed.id, path, body);
+    const scope = [...(parsed.scope ?? [])].sort(compareCodepoints);
+    guidance.push({
+      kind: 'guidance',
+      id: parsed.id,
+      displayName: parsed.displayName,
+      load: parsed.load,
+      scope,
+      safety: parsed.safety === true,
+      body,
+      path,
+      sha256: sha256Hex(body),
+    });
+  }
+  return dedupeById('guidance', guidance);
+}
+
 /** Enumerate and parse the whole source tree. A file that is present but unparsed is an error. */
 export async function loadSource(repoRoot: string): Promise<SourceTree> {
   // The source root itself is checked first: a symlinked `.farna` is refused
@@ -887,5 +1021,6 @@ export async function loadSource(repoRoot: string): Promise<SourceTree> {
   const skills = await loadSkills(repoRoot);
   const commands = await loadCommands(repoRoot);
   const hooks = await loadHooks(repoRoot);
-  return { warnings, personas, rules, permissions, mcp, skills, commands, hooks };
+  const guidance = await loadGuidance(repoRoot);
+  return { warnings, personas, rules, permissions, mcp, skills, commands, hooks, guidance };
 }

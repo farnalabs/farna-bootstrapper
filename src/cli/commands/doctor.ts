@@ -1,21 +1,32 @@
-import { type ResolvedPersona, resolveSource } from '../../compose/resolve.js';
+import {
+  type ResolvedGuidance,
+  type ResolvedPersona,
+  type ResolvedSource,
+  resolveSource,
+} from '../../compose/resolve.js';
 import { loadConfig } from '../../config/load.js';
 import type { Config } from '../../config/schema.js';
 import { configuredTargets } from '../../config/targets.js';
 import {
-  type Capability,
   CONFIG_PATH,
+  GUIDANCE_ALWAYS_MAX_BYTES,
+  GUIDANCE_ROOT_FILE,
+  guidanceOutputPath,
   type PersonaMode,
   type RenderMode,
+  type ResourceKind,
   ROOT_DIR,
   type SupportedTarget,
 } from '../../core/constants.js';
+import { invalidConfig } from '../../core/errors.js';
+import { assertGuidanceCeiling, explainGuidance, renderGuidanceRoot } from '../../guidance/emit.js';
+import { resolveExplainPath, type ScopeMatch, scopeEntryProblem } from '../../guidance/scope.js';
 import { sortWarnings, type Warning } from '../../report/warnings.js';
 import { loadSource, type SourceTree } from '../../source/load.js';
 
 /** One resolved resource with the attribution `doctor` prints. */
 export type DoctorResource = {
-  kind: Capability;
+  kind: ResourceKind;
   id: string;
   path: string;
   fromPersona: string;
@@ -32,6 +43,40 @@ export type DoctorPersona = {
   mode: PersonaMode | null;
   model: string | null;
   resources: DoctorResource[];
+};
+
+/** One resolved guidance unit as `doctor` reports it. */
+export type DoctorGuidance = {
+  id: string;
+  displayName: string;
+  load: 'always' | 'scoped';
+  scope: string[];
+  safety: boolean;
+  fromPersona: string;
+  /** The source path under `.farna/resources/guidance/`. */
+  path: string;
+  /** The emitted path: the root file for an always-on unit, the scoped file otherwise. */
+  output: string;
+  digest: string;
+};
+
+/** One unit's selector result for `doctor --explain`. */
+export type DoctorExplainUnit = DoctorGuidance & {
+  selected: boolean;
+  scopes: ScopeMatch[];
+};
+
+export type DoctorExplainTarget = {
+  target: SupportedTarget;
+  mode: RenderMode;
+  activePersona: string | null;
+  units: DoctorExplainUnit[];
+};
+
+export type DoctorExplain = {
+  /** The repo-relative, `/`-normalised path that was explained. */
+  path: string;
+  targets: DoctorExplainTarget[];
 };
 
 /**
@@ -61,6 +106,8 @@ export type DoctorTargetResult = {
   };
   checks: DoctorCheck[];
   personas: DoctorPersona[];
+  /** The live persona's resolved guidance, canonically ordered. Empty in agent mode. */
+  guidance: DoctorGuidance[];
 };
 
 export type DoctorResult = {
@@ -68,8 +115,28 @@ export type DoctorResult = {
   configPath: string;
   /** One entry per configured target, in target-id order. */
   targets: DoctorTargetResult[];
+  /** Present only when `--explain <path>` was passed. */
+  explain?: DoctorExplain;
   warnings: Warning[];
 };
+
+function doctorGuidanceUnit(unit: ResolvedGuidance): DoctorGuidance {
+  return {
+    id: unit.id,
+    displayName: unit.displayName,
+    load: unit.load,
+    scope: unit.scope,
+    safety: unit.safety,
+    fromPersona: unit.fromPersona,
+    path: unit.path,
+    output: unit.load === 'scoped' ? guidanceOutputPath(unit.id) : GUIDANCE_ROOT_FILE,
+    digest: unit.digest,
+  };
+}
+
+function doctorGuidance(source: ResolvedSource): DoctorGuidance[] {
+  return source.guidance.map(doctorGuidanceUnit);
+}
 
 function doctorPersona(persona: ResolvedPersona): DoctorPersona {
   return {
@@ -91,6 +158,53 @@ function doctorPersona(persona: ResolvedPersona): DoctorPersona {
   };
 }
 
+function guidanceChecks(source: ResolvedSource): DoctorCheck[] {
+  const always = source.guidance.filter((unit) => unit.load === 'always');
+  const scoped = source.guidance.filter((unit) => unit.load === 'scoped');
+  const globs = scoped.flatMap((unit) => unit.scope);
+  for (const unit of source.guidance) {
+    for (const entry of unit.scope) {
+      const problem = scopeEntryProblem(entry);
+      if (problem !== undefined) {
+        throw invalidConfig(`invalid guidance scope "${entry}": ${problem}`, {
+          subject: unit.path,
+          action:
+            'use a repo-relative glob; absolute paths, "..", drive letters, UNC paths and backslashes are refused',
+        });
+      }
+    }
+    if (unit.safety && (unit.load !== 'always' || unit.scope.length > 0)) {
+      throw invalidConfig('the safety spine must be always-on and unscoped', {
+        subject: unit.path,
+        action: 'set load: always and remove scope from a safety unit',
+      });
+    }
+  }
+  // The ceiling is enforced here and in emission, so doctor reports the same
+  // refusal generate would produce.
+  assertGuidanceCeiling(source);
+  const bytes = Buffer.byteLength(renderGuidanceRoot(source), 'utf8');
+  const safety = always.filter((unit) => unit.safety);
+  return [
+    {
+      name: 'guidance units',
+      detail: `${source.guidance.length} resolved (${always.length} always, ${scoped.length} scoped)`,
+    },
+    {
+      name: 'guidance scope grammar',
+      detail: `${globs.length} repo-relative glob(s), root-confined`,
+    },
+    {
+      name: 'guidance safety spine',
+      detail: `${safety.length} always-on safety unit(s)`,
+    },
+    {
+      name: 'guidance always-on ceiling',
+      detail: `${bytes} / ${GUIDANCE_ALWAYS_MAX_BYTES} bytes`,
+    },
+  ];
+}
+
 /**
  * Validate a `.farna` source without rendering or writing.
  *
@@ -108,7 +222,7 @@ function doctorTarget(
   tree: SourceTree,
   config: Config,
   target: SupportedTarget,
-): { result: DoctorTargetResult; warnings: Warning[] } {
+): { result: DoctorTargetResult; warnings: Warning[]; source: ResolvedSource } {
   // Resolve the target through a config scoped to that one id, so the loop is
   // genuinely per target rather than reusing the run's first target.
   const scoped: Config = { ...config, targets: { [target]: config.targets[target] ?? {} } };
@@ -176,10 +290,13 @@ function doctorTarget(
           name: 'secret references',
           detail: 'MCP credential fields are fromEnv or header references only',
         },
+        ...(tree.guidance.length > 0 ? guidanceChecks(source) : []),
       ],
       personas,
+      guidance: doctorGuidance(source),
     },
     warnings: source.warnings,
+    source,
   };
 }
 
@@ -197,22 +314,84 @@ function doctorTarget(
  * A failure throws the loader's or resolver's own `FarnaError`, so the exit
  * code and the code are the ones `generate` would produce for the same source.
  */
-export async function runDoctor(repoRoot: string): Promise<DoctorResult> {
+export type DoctorOptions = {
+  /**
+   * Explain one repo-relative path: print the resolved guidance set and, for
+   * every scoped unit, each scope's selector result. The matcher is the one
+   * emission and the router use, so this answer cannot disagree with a run.
+   */
+  explain?: string;
+};
+
+/**
+ * A guidance unit present in the source but referenced by no persona is dead
+ * text: nothing would emit it, and a typo in a reference would silently drop a
+ * unit. `doctor` refuses it rather than letting it sit invisible.
+ */
+function assertNoOrphanGuidance(tree: SourceTree): void {
+  if (tree.guidance.length === 0) {
+    return;
+  }
+  const referenced = new Set<string>();
+  for (const persona of tree.personas) {
+    for (const ref of persona.resources) {
+      if (ref.startsWith('guidance/')) {
+        referenced.add(ref.slice('guidance/'.length));
+      }
+    }
+  }
+  for (const unit of tree.guidance) {
+    if (referenced.has(unit.id)) {
+      continue;
+    }
+    throw invalidConfig(`guidance/${unit.id} is declared but no persona references it`, {
+      subject: unit.path,
+      action: `add "guidance/${unit.id}" to a persona's resources, or remove the file`,
+    });
+  }
+}
+
+export async function runDoctor(
+  repoRoot: string,
+  options: DoctorOptions = {},
+): Promise<DoctorResult> {
   const config = await loadConfig(repoRoot);
   const tree = await loadSource(repoRoot);
+  assertNoOrphanGuidance(tree);
 
   const targets: DoctorTargetResult[] = [];
   const warnings: Warning[] = [];
+  const resolved: Array<{ result: DoctorTargetResult; source: ResolvedSource }> = [];
   for (const target of configuredTargets(config)) {
     const validated = doctorTarget(tree, config, target);
     targets.push(validated.result);
+    resolved.push({ result: validated.result, source: validated.source });
     warnings.push(...validated.warnings);
+  }
+
+  let explain: DoctorExplain | undefined;
+  if (options.explain !== undefined) {
+    const path = await resolveExplainPath(repoRoot, options.explain);
+    explain = {
+      path,
+      targets: resolved.map(({ result, source }) => ({
+        target: result.target,
+        mode: result.mode,
+        activePersona: result.activePersona,
+        units: explainGuidance(source.guidance, path).map((selector) => ({
+          ...doctorGuidanceUnit(selector.unit),
+          selected: selector.selected,
+          scopes: selector.scopes,
+        })),
+      })),
+    };
   }
 
   return {
     ok: true,
     configPath: CONFIG_PATH,
     targets,
+    ...(explain === undefined ? {} : { explain }),
     warnings: sortWarnings(warnings),
   };
 }

@@ -32,6 +32,7 @@ import {
 import { sortWarnings, type Warning, warning } from '../report/warnings.js';
 import type {
   CommandResource,
+  GuidanceResource,
   HookResource,
   LoadedPersona,
   McpResource,
@@ -105,13 +106,35 @@ export type ResolvedHook = {
   fromPersona: string;
 };
 
+/**
+ * The first-class resolved guidance model. `fromPersona` is the winning persona
+ * in the composition chain, `digest` is the content digest used for dedupe and
+ * conflict, and `body` is the normalised text emitted verbatim. `safety` marks
+ * the non-scopable spine.
+ */
+export type ResolvedGuidance = {
+  kind: 'guidance';
+  id: string;
+  displayName: string;
+  load: GuidanceResource['load'];
+  scope: string[];
+  safety: boolean;
+  body: string;
+  /** The same content digest as `sha256`, named for the guidance record. */
+  digest: string;
+  sha256: string;
+  path: string;
+  fromPersona: string;
+};
+
 export type ResolvedResource =
   | ResolvedRule
   | ResolvedPermission
   | ResolvedCommand
   | ResolvedSkill
   | ResolvedMcp
-  | ResolvedHook;
+  | ResolvedHook
+  | ResolvedGuidance;
 
 /**
  * A hook plus whether this target can carry it. A hook OpenCode cannot express
@@ -143,6 +166,8 @@ export type ResolvedPersona = {
   skills: ResolvedSkill[];
   commands: ResolvedCommand[];
   hooks: ResolvedHookOutcome[];
+  /** The live persona's resolved guidance, canonically ordered. */
+  guidance: ResolvedGuidance[];
   /** Every resolved resource, canonically ordered, each sorted by id. */
   resources: ResolvedResource[];
   permissions: ResolvedPermissions;
@@ -181,6 +206,8 @@ export type ResolvedSource = {
   skills: ResolvedSkill[];
   commands: ResolvedCommand[];
   hooks: ResolvedHookOutcome[];
+  /** The live persona's guidance in profile mode; empty in agent mode. */
+  guidance: ResolvedGuidance[];
   warnings: Warning[];
 };
 
@@ -200,6 +227,7 @@ const KIND_ORDER: Record<string, number> = {
   skill: 4,
   command: 5,
   hook: 6,
+  guidance: 7,
 };
 
 function splitRef(ref: string): { kind: string; id: string } {
@@ -430,6 +458,7 @@ function resolveOne(
     skills: Map<string, SkillResource>;
     commands: Map<string, CommandResource>;
     hooks: Map<string, HookResource>;
+    guidance: Map<string, GuidanceResource>;
   },
   config: Config,
   target: SupportedTarget,
@@ -466,6 +495,7 @@ function resolveOne(
       skill: 'skills',
       command: 'commands',
       hook: 'hooks',
+      guidance: 'guidance',
     };
     throw invalidConfig(`unknown ${kind} "${id}"`, {
       subject: contributor.path,
@@ -570,6 +600,23 @@ function resolveOne(
         });
         continue;
       }
+      if (kind === 'guidance') {
+        const guidance = byKind.guidance.get(id) ?? missing('guidance', id, contributor);
+        addResource(resources, {
+          kind: 'guidance',
+          id: guidance.id,
+          displayName: guidance.displayName,
+          load: guidance.load,
+          scope: guidance.scope,
+          safety: guidance.safety,
+          body: guidance.body,
+          digest: guidance.sha256,
+          sha256: guidance.sha256,
+          path: guidance.path,
+          fromPersona: contributor.id,
+        });
+        continue;
+      }
       const hook = byKind.hooks.get(id) ?? missing('hook', id, contributor);
       addResource(resources, {
         kind: 'hook',
@@ -596,6 +643,9 @@ function resolveOne(
   );
   const resolvedCommands = sortedResources.filter(
     (resource): resource is ResolvedCommand => resource.kind === 'command',
+  );
+  const resolvedGuidance = sortedResources.filter(
+    (resource): resource is ResolvedGuidance => resource.kind === 'guidance',
   );
   const resolvedHooks: ResolvedHookOutcome[] = sortedResources
     .filter((resource): resource is ResolvedHook => resource.kind === 'hook')
@@ -661,6 +711,7 @@ function resolveOne(
     skills: resolvedSkills,
     commands: resolvedCommands,
     hooks: resolvedHooks,
+    guidance: resolvedGuidance,
     resources: sortedResources,
     permissions,
     claude: {
@@ -747,6 +798,22 @@ export function resolveSource(
   );
   const byId = new Map(source.personas.map((persona) => [persona.id, persona]));
 
+  // Defence in depth: the loader already refuses two guidance units with one id
+  // and different content, but the resolver is usable with a hand-built source
+  // and must never let one id mean two bodies. This is the same F005 the loader
+  // raises, named at the resolution boundary.
+  const guidanceById = new Map<string, string>();
+  for (const unit of source.guidance) {
+    const digest = guidanceById.get(unit.id);
+    if (digest !== undefined && digest !== unit.sha256) {
+      throw conflict(`two guidance units share the id "${unit.id}" with different content`, {
+        subject: unit.path,
+        action: 'give one of them a different id',
+      });
+    }
+    guidanceById.set(unit.id, unit.sha256);
+  }
+
   // The committed selection is validated even when `--persona` overrides it: a
   // `targets.<target>.active` that names no persona is a broken config, and the
   // flag must not mask it. The user commits this value; a run that ignores it
@@ -780,6 +847,7 @@ export function resolveSource(
     skills: new Map(source.skills.map((skill) => [skill.id, skill])),
     commands: new Map(source.commands.map((command) => [command.id, command])),
     hooks: new Map(source.hooks.map((hook) => [hook.id, hook])),
+    guidance: new Map(source.guidance.map((unit) => [unit.id, unit])),
   };
   const resolved = source.personas.map((persona) =>
     resolveOne(persona, resolveChain(persona, byId), byKind, config, target, mode),
@@ -835,6 +903,9 @@ export function resolveSource(
       skills: unionAcrossPersonas('skill', personas, (persona) => persona.skills),
       commands: unionAcrossPersonas('command', personas, (persona) => persona.commands),
       hooks: unionAcrossPersonas('hook', personas, (persona) => persona.hooks),
+      // Guidance is profile-only; agent mode refuses a guidance reference
+      // before this point, so the union is empty rather than a leak.
+      guidance: unionAcrossPersonas('guidance', personas, (persona) => persona.guidance),
       warnings: sortWarnings([
         ...sourceWarnings,
         ...personas.flatMap((persona) => persona.warnings),
@@ -862,6 +933,7 @@ export function resolveSource(
     skills: live.skills,
     commands: live.commands,
     hooks: live.hooks,
+    guidance: live.guidance,
     // Every resolved persona's source-derived warnings, not only the live
     // persona's: a warning carries its own `persona` and describes a
     // declaration that was validated, so dropping a non-live persona's W101 or

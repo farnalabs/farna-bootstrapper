@@ -28,7 +28,7 @@ import {
   regionBody,
   regionIdOf,
 } from '../../render/region.js';
-import { findSkillTreeExtras } from '../../render/root-cleanliness.js';
+import { findGuidanceTreeExtras, findSkillTreeExtras } from '../../render/root-cleanliness.js';
 import {
   canonicalOwnedSubset,
   parseStructuredDocument,
@@ -333,9 +333,9 @@ export async function runCheck(
         drift.push(item);
       }
     }
+    const planned = new Set(target.files.map((file) => file.path));
+    const recordedEntries = lockfile?.targets[target.source.target]?.files ?? [];
     if (target.source.mode === MODE_PROFILE) {
-      const planned = new Set(target.files.map((file) => file.path));
-      const recordedEntries = lockfile?.targets[target.source.target]?.files ?? [];
       for (const extra of await findSkillTreeExtras(repoRoot, planned, recordedEntries)) {
         drift.push({
           code: OUTSIDE_OWNERSHIP_CODE,
@@ -344,6 +344,50 @@ export async function runCheck(
           detail: extra.symbolicLink
             ? 'an unrecorded symbolic link is inside a managed skill directory'
             : 'an unrecorded file is inside a managed skill directory',
+        });
+      }
+      // The guidance directory is a tree this build owns when it names a path
+      // in it. A file neither the fresh plan nor the lockfile names was not
+      // produced by a generate; it is drift and is never deleted.
+      for (const extra of await findGuidanceTreeExtras(repoRoot, planned, recordedEntries)) {
+        drift.push({
+          code: OUTSIDE_OWNERSHIP_CODE,
+          path: extra.path,
+          kind: 'unexpected',
+          detail: extra.symbolicLink
+            ? 'an unrecorded symbolic link is inside the managed guidance directory'
+            : 'an unrecorded file is inside the managed guidance directory',
+        });
+      }
+    }
+    // The lockfile records the resolved guidance metadata so a scope change is
+    // visible even when it happens not to change the rendered bytes. The source
+    // digest already catches every source edit; this check catches a hand-edited
+    // lockfile or a record written before guidance existed.
+    if (!digestChanged) {
+      const recordedGuidance = lockfile?.targets[target.source.target]?.guidance ?? [];
+      const expectedGuidance = target.source.guidance.map((unit) => ({
+        id: unit.id,
+        load: unit.load,
+        scope: [...unit.scope].sort(compareCodepoints),
+        safety: unit.safety,
+        fromPersona: unit.fromPersona,
+        digest: unit.digest,
+      }));
+      const recorded = recordedGuidance.map((unit) => ({
+        id: unit.id,
+        load: unit.load,
+        scope: [...unit.scope].sort(compareCodepoints),
+        safety: unit.safety,
+        fromPersona: unit.fromPersona,
+        digest: unit.digest,
+      }));
+      if (JSON.stringify(recorded) !== JSON.stringify(expectedGuidance)) {
+        drift.push({
+          code: DRIFT_CODE,
+          path: LOCK_PATH,
+          kind: 'modified',
+          detail: 'the recorded guidance metadata differs from a fresh resolve; re-run generate',
         });
       }
     }

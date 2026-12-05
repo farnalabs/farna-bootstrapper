@@ -1,5 +1,13 @@
 import { z } from 'zod';
-import { ID_MAX_LENGTH, ID_RE, PERSONA_MODES } from '../core/constants.js';
+import {
+  GUIDANCE_LOADS,
+  GUIDANCE_SCOPE_MAX_ENTRIES,
+  GUIDANCE_SCOPE_MAX_LENGTH,
+  ID_MAX_LENGTH,
+  ID_RE,
+  PERSONA_MODES,
+} from '../core/constants.js';
+import { scopeEntryProblem } from '../guidance/scope.js';
 import { PERMISSION_CATEGORIES, PERMISSION_KEYS } from '../permissions/permissions.js';
 
 export const idSchema = z.string().regex(ID_RE, 'must be lower-case kebab-case').max(ID_MAX_LENGTH);
@@ -84,6 +92,71 @@ export const skillFrontmatterSchema = z.strictObject({
   id: idSchema,
   description: z.string().min(1).max(200),
 });
+
+/**
+ * One guidance unit. `load` defaults to `always`, which is the non-scopable
+ * surface every session reads. A `scoped` unit must name at least one
+ * repo-relative glob and an `always` unit must not name one, so the two load
+ * modes can never be spelled ambiguously. `safety: true` is the spine: a safety
+ * unit is always-on and cannot be scoped away.
+ */
+export const guidanceFrontmatterSchema = z
+  .strictObject({
+    kind: z.literal('guidance'),
+    id: idSchema,
+    displayName: z.string().min(1).max(80),
+    load: z.enum(GUIDANCE_LOADS).default('always'),
+    scope: z
+      .array(z.string().min(1).max(GUIDANCE_SCOPE_MAX_LENGTH))
+      .max(GUIDANCE_SCOPE_MAX_ENTRIES)
+      .optional(),
+    safety: z.boolean().optional(),
+  })
+  .superRefine((guidance, ctx) => {
+    if (guidance.load === 'scoped') {
+      if (guidance.scope === undefined || guidance.scope.length === 0) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['scope'],
+          message: 'a scoped guidance unit declares at least one repo-relative glob',
+        });
+      }
+    } else if (guidance.scope !== undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['scope'],
+        message: 'an always-on guidance unit cannot declare a scope',
+      });
+    }
+    for (const [index, entry] of (guidance.scope ?? []).entries()) {
+      const problem = scopeEntryProblem(entry);
+      if (problem !== undefined) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['scope', index],
+          message: problem,
+        });
+      }
+    }
+    if (guidance.safety === true && guidance.load !== 'always') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['safety'],
+        message: 'the safety spine must be always-on; a safety unit cannot be scoped',
+      });
+    }
+    const duplicate = new Set<string>();
+    for (const entry of guidance.scope ?? []) {
+      if (duplicate.has(entry)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['scope'],
+          message: `duplicate scope entry "${entry}"`,
+        });
+      }
+      duplicate.add(entry);
+    }
+  });
 
 /**
  * An environment-variable reference. The value is a variable name, never a
@@ -323,6 +396,7 @@ export const permissionSchema = z
   });
 
 export type PersonaDeclaration = z.infer<typeof personaSchema>;
+export type GuidanceFrontmatter = z.infer<typeof guidanceFrontmatterSchema>;
 export type RuleFrontmatter = z.infer<typeof ruleFrontmatterSchema>;
 export type CommandFrontmatter = z.infer<typeof commandFrontmatterSchema>;
 export type SkillFrontmatter = z.infer<typeof skillFrontmatterSchema>;

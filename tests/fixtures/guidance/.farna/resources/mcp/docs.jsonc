@@ -1,0 +1,9 @@
+{
+  "kind": "mcp",
+  "id": "docs",
+  "server": {
+    "type": "stdio",
+    "command": "node",
+    "args": ["docs-server.js"]
+  }
+}

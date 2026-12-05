@@ -455,6 +455,8 @@ describe('legacy lockfiles', () => {
       if (entry === undefined) {
         throw new Error('expected an opencode target entry');
       }
+      // A version 1 document predates guidance and never carried the key.
+      delete entry['guidance'];
       delete entry['mode'];
       delete entry['activePersona'];
       delete entry['notLive'];

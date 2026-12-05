@@ -78,6 +78,7 @@ function personaSource(
     skills: [],
     commands: [],
     hooks: [],
+    guidance: [],
     permissions: [
       {
         kind: 'permission',
@@ -182,6 +183,7 @@ describe('permission mapping', () => {
       skills: [],
       commands: [],
       hooks: [],
+      guidance: [],
       permissions: [
         {
           kind: 'permission',
@@ -593,6 +595,7 @@ describe('permission source form', () => {
       skills: [],
       commands: [],
       hooks: [],
+      guidance: [],
       permissions: [
         {
           kind: 'permission',

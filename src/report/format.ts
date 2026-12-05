@@ -217,6 +217,45 @@ export function formatDoctor(result: DoctorResult): string {
     }
   }
 
+  if (result.targets.some((target) => target.guidance.length > 0)) {
+    lines.push('', 'guidance');
+    for (const target of result.targets) {
+      if (target.guidance.length === 0) {
+        continue;
+      }
+      lines.push(`  ${escapeControlCharacters(target.target)}`);
+      for (const unit of target.guidance) {
+        const scope = unit.scope.length === 0 ? 'always' : unit.scope.join(', ');
+        lines.push(
+          `    ${escapeControlCharacters(unit.id)}  ${unit.load}${unit.safety ? ' (safety)' : ''}  ${escapeControlCharacters(scope)}  -> ${escapeControlCharacters(unit.output)}`,
+        );
+      }
+    }
+  }
+
+  if (result.explain !== undefined) {
+    lines.push('', `explain ${escapeControlCharacters(result.explain.path)}`);
+    for (const target of result.explain.targets) {
+      lines.push(
+        `  ${escapeControlCharacters(target.target)} (${modeLabel(target.mode, target.activePersona)})`,
+      );
+      if (target.units.length === 0) {
+        lines.push('    no guidance resolved');
+      }
+      for (const unit of target.units) {
+        lines.push(
+          `    ${unit.selected ? 'load' : 'skip'}  ${escapeControlCharacters(unit.id)}  ${escapeControlCharacters(unit.output)}`,
+        );
+        for (const scope of unit.scopes) {
+          const detail = scope.matched ? `matches ${scope.matchedSuffix ?? ''}` : 'no match';
+          lines.push(
+            `      scope  ${escapeControlCharacters(scope.scope)}  ${escapeControlCharacters(detail)}`,
+          );
+        }
+      }
+    }
+  }
+
   if (result.warnings.length > 0) {
     lines.push('', 'warnings');
     for (const entry of result.warnings) {
