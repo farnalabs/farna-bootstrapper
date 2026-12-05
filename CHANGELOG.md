@@ -23,6 +23,14 @@ release may contain a breaking change; every change of that kind is listed under
   renderer version and integrity; its schema stays version 2. The generated capability page is
   regenerated because the renderer now accepts 81 target ids (up from 71); the new ids are listed as
   not measured and none is adopted.
+- **Renderer pin moved to `rulesync` 43.20.1** (from `43.20.0`). No emitted artefact changes. The
+  patch is a security fix to rulesync's OpenCode *import* path (which this project's `generate` flow
+  does not use), warning-only fixes for the Antigravity and Codex CLI targets, additions to
+  rulesync's own test suite and dependency bumps. Every golden (the V1 and V2 agent files, the V1
+  `opencode.jsonc`, the V1 hooks plugin, the commands, the skills and the `claudecode` golden) is
+  byte-identical, the generated capability page moves only in its renderer-version line, and the
+  committed dogfood output is unchanged. `.farna/lock.json` changes only in its recorded renderer
+  version and integrity; its schema stays version 2.
 
 ### Security
 

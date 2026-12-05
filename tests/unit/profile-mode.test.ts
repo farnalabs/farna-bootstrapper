@@ -763,7 +763,7 @@ class UnverifiedRenderTarget implements RenderTarget {
   identity(): RendererIdentity {
     return {
       name: 'rulesync',
-      version: '43.20.0',
+      version: '43.20.1',
       integrityRecord: { verified: false, reason: 'no-record' },
     };
   }

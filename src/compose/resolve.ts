@@ -399,7 +399,7 @@ function sortResources(resources: ResolvedResource[]): ResolvedResource[] {
 /**
  * Why this target cannot carry this hook, or `undefined` when it can.
  *
- * Measured at rulesync 43.20.0. OpenCode has no `session-end` event, and it
+ * Measured at rulesync 43.20.1. OpenCode has no `session-end` event, and it
  * honours a matcher on the tool events only (`preToolUse`/`postToolUse`).
  * Claude Code emits all five phases, and preserves a matcher on every event
  * except `stop`, where the renderer drops it silently.
