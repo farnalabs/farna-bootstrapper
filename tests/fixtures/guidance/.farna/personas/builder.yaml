@@ -1,0 +1,10 @@
+kind: persona
+id: builder
+displayName: Builder
+purpose: Writes code.
+resources:
+  - guidance/safety-spine
+  - guidance/backend-rules
+  - guidance/docs-format
+  - permission/builder-default
+  - mcp/docs

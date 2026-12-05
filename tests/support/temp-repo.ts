@@ -1,5 +1,5 @@
 import type { Dirent } from 'node:fs';
-import { cp, mkdtemp, readdir, readFile, realpath, rm } from 'node:fs/promises';
+import { cp, mkdtemp, readdir, readFile, realpath, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -75,4 +75,9 @@ export async function hashTree(root: string): Promise<string> {
 
 export async function readText(root: string, path: string): Promise<string> {
   return readFile(join(root, path), 'utf8');
+}
+
+/** Create one directory symlink inside a temp repo, for the symlink refusals. */
+export async function symlinkFixture(root: string, target: string, link: string): Promise<void> {
+  await symlink(join(root, target), join(root, link), 'dir');
 }

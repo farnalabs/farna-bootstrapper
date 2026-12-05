@@ -8,6 +8,28 @@ release may contain a breaking change; every change of that kind is listed under
 
 ## [Unreleased]
 
+### Added
+
+- **Scoped guidance for profile mode.** A new `guidance` resource kind stores one Markdown unit per
+  file under `.farna/resources/guidance/<id>.md`, with `load: always` (the default) or `load:
+  scoped` plus one or more repo-relative glob scopes. A persona opts in with
+  `resources: [guidance/<id>]`. The resolver unions units across the single-parent `extends` chain,
+  dedupes by id, refuses two bodies for one id, and sorts canonically. A `safety: true` unit is the
+  non-scopable spine: it must be always-on and cannot declare a scope. Guidance is refused in agent
+  mode exactly like `mcp` and `hook`; it is a workspace/profile-only surface.
+- **Generated guidance files.** In profile mode the build writes the root `AGENTS.md` whole file with
+  the always-on units and a deterministic router of the scoped set, plus one file per scoped unit
+  under `.farna-guidance/<id>.md`, outside the harness auto-load set. Scoped selection uses the
+  workspace Context Router rules verbatim: repo-relative globs, any `/-normalised` suffix,
+  case-insensitive, every match loads. `.farna/lock.json` records each file as a whole-file entry and
+  records the resolved guidance metadata (`id`, `load`, `scope`, `safety`, winning persona, digest).
+  No `guidance/manifest.json` is written.
+- **`check` and `doctor` cover guidance.** `check` compares the expected guidance set byte for byte,
+  reports a missing or extra file as drift, and reports a scope change even when the rendered bytes
+  are identical. `doctor` validates the scope grammar and root confinement, orphan guidance, load /
+  scope consistency, the safety spine and a 64 KiB always-on ceiling, and `doctor --explain <path>`
+  prints the resolved set and the selector chain for a path using the same matcher as a run.
+
 ### Changed
 
 - **Renderer pin moved to `rulesync` 43.20.0** (from `43.14.0`). One emitted artefact changes: the
@@ -31,6 +53,14 @@ release may contain a breaking change; every change of that kind is listed under
   byte-identical, the generated capability page moves only in its renderer-version line, and the
   committed dogfood output is unchanged. `.farna/lock.json` changes only in its recorded renderer
   version and integrity; its schema stays version 2.
+- **`init` pins the guidance outputs to LF.** It adds `/AGENTS.md` and `/.farna-guidance/**` to
+  `.gitattributes`, so a CRLF checkout cannot make a generated guidance file look like drift.
+
+### Removed
+
+- **`W118_PERSONA_FLAG_NOT_APPLIED` was removed.** It could never be emitted, because every supported
+  target supports profile mode, and no released lockfile can contain it: it was published as dormant
+  in 0.3.0 and is invocation-level, never written to the lockfile.
 
 ### Security
 
@@ -38,6 +68,7 @@ release may contain a breaking change; every change of that kind is listed under
   in the window covered by the critical command-injection advisories (GHSA-ghv9-86vm-4v8m,
   GHSA-m6qr-m48x-3xhh and GHSA-w3gc-668g-rf8f). No manifest range changed; the lockfile now records
   the patched version.
+
 
 ### Removed
 

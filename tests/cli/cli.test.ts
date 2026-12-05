@@ -107,6 +107,8 @@ async function downgradeLock(repo: TempRepo): Promise<void> {
   if (entry === undefined) {
     throw new Error('expected a claudecode target entry');
   }
+  // A version 1 document predates guidance and never carried the key.
+  delete entry['guidance'];
   const version1 = {
     schemaVersion: 1,
     product: version2['product'],

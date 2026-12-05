@@ -5,6 +5,8 @@ import { type ZodError, z } from 'zod';
 import type { ResolvedSource } from '../compose/resolve.js';
 import {
   type Capability,
+  GUIDANCE_LOADS,
+  guidanceOutputPath,
   ID_MAX_LENGTH,
   ID_RE,
   LOCK_FILE,
@@ -77,11 +79,28 @@ export function entryKey(entry: EntryKeyed): string {
 }
 
 export type LockResource = {
-  kind: 'rule' | 'permission' | 'mcp' | 'skill' | 'command' | 'hook';
+  kind: 'rule' | 'permission' | 'mcp' | 'skill' | 'command' | 'hook' | 'guidance';
   id: string;
   sha256: string;
   /** The persona in the composition chain that contributed the resource. */
   fromPersona: string;
+};
+
+/**
+ * The resolved guidance metadata the lockfile records. It is a projection of
+ * the resolver's result, never a second re-hash authority: `digest` is the same
+ * content digest used for dedupe and conflict, and the emitted bytes are
+ * recorded as whole-file entries in `files`. `path` is present only for a
+ * scoped unit, whose emitted file the record names.
+ */
+export type LockGuidance = {
+  id: string;
+  load: 'always' | 'scoped';
+  scope: string[];
+  safety: boolean;
+  fromPersona: string;
+  digest: string;
+  path?: string | undefined;
 };
 
 export type LockPersona = {
@@ -138,6 +157,8 @@ export type LockTarget = {
   /** Personas resolved but not live. Empty in agent mode. */
   notLive: string[];
   personas: LockPersona[];
+  /** Resolved guidance metadata for this target. Empty when none is declared. */
+  guidance: LockGuidance[];
   files: LockFileEntry[];
 };
 
@@ -167,7 +188,7 @@ export type Lockfile = {
 const sha256Schema = z.string().regex(/^[0-9a-f]{64}$/, 'must be a lower-case SHA-256 hex digest');
 
 const lockResourceSchema = z.strictObject({
-  kind: z.enum(['rule', 'permission', 'mcp', 'skill', 'command', 'hook']),
+  kind: z.enum(['rule', 'permission', 'mcp', 'skill', 'command', 'hook', 'guidance']),
   id: z.string().min(1),
   sha256: sha256Schema,
   fromPersona: z.string().min(1),
@@ -215,6 +236,50 @@ const regionIdSchema = z
   .string()
   .max(ID_MAX_LENGTH, `must be at most ${ID_MAX_LENGTH} characters`)
   .regex(ID_RE, 'must be a lower-kebab-case id');
+
+const lockGuidanceSchema = z
+  .strictObject({
+    id: z.string().min(1),
+    load: z.enum(GUIDANCE_LOADS),
+    scope: z.array(z.string().min(1)),
+    safety: z.boolean(),
+    fromPersona: z.string().min(1),
+    digest: sha256Schema,
+    path: managedPathSchema.optional(),
+  })
+  .superRefine((guidance, ctx) => {
+    if (guidance.load === 'scoped') {
+      if (guidance.scope.length === 0) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['scope'],
+          message: 'a scoped guidance record declares at least one glob',
+        });
+      }
+      if (guidance.path === undefined) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['path'],
+          message: 'a scoped guidance record names its emitted path',
+        });
+      }
+      return;
+    }
+    if (guidance.path !== undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['path'],
+        message: 'only a scoped guidance record names an emitted path',
+      });
+    }
+    if (guidance.scope.length > 0) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['scope'],
+        message: 'an always-on guidance record declares no scope',
+      });
+    }
+  });
 
 const lockFileEntrySchema = z
   .strictObject({
@@ -322,6 +387,9 @@ export const lockfileTargetSchema = z.strictObject({
   activePersona: z.string().min(1).nullable(),
   notLive: z.array(z.string().min(1)),
   personas: z.array(lockPersonaSchema),
+  // Optional so a version 2 document written before guidance existed still
+  // reads; the normalised in-memory shape always carries an array.
+  guidance: z.array(lockGuidanceSchema).optional(),
   files: z.array(lockFileEntrySchema),
 });
 
@@ -389,6 +457,25 @@ function lockPersonasOf(source: ResolvedSource): LockPersona[] {
         sha256: resource.sha256,
         fromPersona: resource.fromPersona,
       })),
+    }))
+    .sort((a, b) => compareCodepoints(a.id, b.id));
+}
+
+/**
+ * The resolved guidance metadata, in canonical id order. A scoped unit names
+ * the path of the whole-file entry it produced; an always-on unit is folded
+ * into the root `AGENTS.md` entry, so it names no path of its own.
+ */
+function lockGuidanceOf(source: ResolvedSource): LockGuidance[] {
+  return (source.guidance ?? [])
+    .map((unit) => ({
+      id: unit.id,
+      load: unit.load,
+      scope: [...unit.scope].sort(compareCodepoints),
+      safety: unit.safety,
+      fromPersona: unit.fromPersona,
+      digest: unit.digest,
+      ...(unit.load === 'scoped' ? { path: guidanceOutputPath(unit.id) } : {}),
     }))
     .sort((a, b) => compareCodepoints(a.id, b.id));
 }
@@ -488,6 +575,7 @@ export function buildLockfile(
       activePersona: entry.source.active,
       notLive: [...entry.source.notLive].sort(compareCodepoints),
       personas: lockPersonasOf(entry.source),
+      guidance: lockGuidanceOf(entry.source),
       files: lockFilesOf(entry.files),
     };
   }
@@ -511,9 +599,21 @@ export function buildLockfile(
 
 export function serialiseLockfile(lock: Lockfile): string {
   // `readVersion` describes the document that was read, not the document this
-  // build writes, so it is deliberately absent from the bytes.
+  // build writes, so it is deliberately absent from the bytes. An empty
+  // guidance set is omitted rather than written as `[]`: a target with no
+  // guidance must keep the exact lockfile bytes it produced before guidance
+  // existed, or every existing profile would report drift after an upgrade.
   const { readVersion: _readVersion, ...document } = lock;
-  return canonicalJsonFile(document);
+  const targets = Object.fromEntries(
+    Object.entries(document.targets).map(([id, target]) => {
+      if (target.guidance.length > 0) {
+        return [id, target];
+      }
+      const { guidance: _guidance, ...withoutGuidance } = target;
+      return [id, withoutGuidance];
+    }),
+  );
+  return canonicalJsonFile({ ...document, targets });
 }
 
 const NO_FOLLOW = constants.O_NOFOLLOW ?? 0;
@@ -613,6 +713,7 @@ function normaliseVersionOne(document: VersionOneDocument): Lockfile {
         activePersona,
         notLive: [...(document.notLive ?? [])].sort(compareCodepoints),
         personas: document.personas,
+        guidance: [],
         files: document.files,
       },
     },
@@ -641,6 +742,7 @@ function normaliseVersionTwo(document: VersionTwoDocument): Lockfile {
       activePersona,
       notLive: [...entry.notLive].sort(compareCodepoints),
       personas: entry.personas,
+      guidance: [...(entry.guidance ?? [])].sort((a, b) => compareCodepoints(a.id, b.id)),
       files: entry.files,
     };
   }

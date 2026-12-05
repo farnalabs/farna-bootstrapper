@@ -1,5 +1,7 @@
 import { rm } from 'node:fs/promises';
 import {
+  GUIDANCE_OUTPUT_DIR,
+  GUIDANCE_ROOT_FILE,
   LOCK_PATH,
   MANAGED_FILE_MAX_BYTES,
   MANAGED_OUTPUT_DIRS,
@@ -64,8 +66,17 @@ import {
  * region the user edited is drift, not output this run may destroy.
  */
 
-/** True when one of the supported renderers can own this repository-relative path. */
+/** True when this build can own this repository-relative path. */
 export function isManagedOutputPath(path: string): boolean {
+  // The guidance surface is target-independent: it is not in any target's
+  // location table because two targets must not claim one root, but a recorded
+  // guidance path is still output this build produced and may sweep.
+  if (path === GUIDANCE_ROOT_FILE) {
+    return true;
+  }
+  if (path.startsWith(`${GUIDANCE_OUTPUT_DIR}/`) && path.length > GUIDANCE_OUTPUT_DIR.length + 1) {
+    return true;
+  }
   for (const target of SUPPORTED_TARGETS) {
     if ((MANAGED_OUTPUT_FILES[target] as readonly string[]).includes(path)) {
       return true;

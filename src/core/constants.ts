@@ -91,6 +91,7 @@ export const MCP_DIR = 'mcp';
 export const SKILLS_DIR = 'skills';
 export const COMMANDS_DIR = 'commands';
 export const HOOKS_DIR = 'hooks';
+export const GUIDANCE_DIR = 'guidance';
 
 /** The extensions each source kind uses, and the one emitted artefacts use. */
 export const PERSONA_FILE_EXT = '.yaml';
@@ -100,6 +101,39 @@ export const COMMAND_FILE_EXT = '.md';
 export const STRUCTURED_RESOURCE_FILE_EXT = '.jsonc';
 export const SKILL_FILE_NAME = 'SKILL.md';
 export const AGENT_FILE_EXT = '.md';
+/** A guidance unit is one Markdown file named after its id. */
+export const GUIDANCE_FILE_EXT = '.md';
+
+/**
+ * The generated guidance surface. Guidance is workspace/profile-only, so its
+ * outputs sit beside the harness files but never inside the set a harness
+ * auto-loads: the root file is the one instruction document a profile owns, and
+ * every scoped unit is emitted under a dedicated directory whose file names are
+ * its ids, never `AGENTS.md` or `CLAUDE.md`.
+ */
+export const GUIDANCE_ROOT_FILE = 'AGENTS.md';
+export const GUIDANCE_OUTPUT_DIR = '.farna-guidance';
+
+/** The emitted path of one scoped guidance unit. */
+export function guidanceOutputPath(id: string): string {
+  return `${GUIDANCE_OUTPUT_DIR}/${id}${GUIDANCE_FILE_EXT}`;
+}
+
+/** The closed `load` vocabulary for a guidance unit. */
+export const GUIDANCE_LOADS = ['always', 'scoped'] as const;
+export type GuidanceLoad = (typeof GUIDANCE_LOADS)[number];
+
+/**
+ * The hard ceiling for the always-on guidance surface, in bytes. The always-on
+ * text is injected into every session, so an unbounded body is a cost every
+ * agent pays on every turn; a profile whose always-on surface exceeds this is
+ * refused rather than silently compiled.
+ */
+export const GUIDANCE_ALWAYS_MAX_BYTES = 64 * 1024;
+
+/** A scope is a bounded list of bounded repo-relative globs. */
+export const GUIDANCE_SCOPE_MAX_ENTRIES = 64;
+export const GUIDANCE_SCOPE_MAX_LENGTH = 512;
 
 /** The one base persona a composed persona may extend. */
 export const MAX_EXTENDS_DEPTH = 32;
@@ -312,7 +346,7 @@ export function targetSupportsProfile(target: SupportedTarget): boolean {
  * principle drop with a loss, so selecting profile mode for it is a choice and
  * is reported as W109.
  */
-export const PROFILE_FORCING_KINDS: readonly Capability[] = ['mcp', 'hook'];
+export const PROFILE_FORCING_KINDS: readonly ResourceKind[] = ['mcp', 'hook', 'guidance'];
 
 /**
  * Operating-system metadata a checkout can create in a source directory. These
@@ -369,6 +403,8 @@ export const GITATTRIBUTES_LINES: readonly string[] = [
   `/${OPENCODE_SKILLS_DIR}/** text eol=lf`,
   `/${OPENCODE_PLUGINS_DIR}/** text eol=lf`,
   `/${OPENCODE_CONFIG_FILE} text eol=lf`,
+  `/${GUIDANCE_ROOT_FILE} text eol=lf`,
+  `/${GUIDANCE_OUTPUT_DIR}/** text eol=lf`,
   `/${LOCK_PATH} text eol=lf`,
 ];
 
@@ -417,17 +453,25 @@ export const ID_MAX_LENGTH = 64;
 export type Capability = 'rule' | 'mcp' | 'skill' | 'command' | 'permission' | 'hook' | 'model';
 
 /**
+ * Every resource kind a persona reference may name. `guidance` is a workspace
+ * kind carried only by profile mode, so it is part of the resource-reference
+ * vocabulary but not of the measured capability matrix.
+ */
+export type ResourceKind = Capability | 'guidance';
+
+/**
  * Capabilities a persona resource reference may name in this slice. `model` is
  * absent: a model is expressed with the persona's `model` class, and a
  * `model/<id>` reference is refused rather than accepted and ignored.
  */
-export const SUPPORTED_RESOURCE_KINDS: readonly Capability[] = [
+export const SUPPORTED_RESOURCE_KINDS: readonly ResourceKind[] = [
   'rule',
   'permission',
   'mcp',
   'skill',
   'command',
   'hook',
+  'guidance',
 ];
 
 /**
@@ -437,19 +481,29 @@ export const SUPPORTED_RESOURCE_KINDS: readonly Capability[] = [
  */
 export const BOUNDARY_CAPABILITIES: readonly Capability[] = ['permission', 'hook', 'mcp'];
 
-/** The resource kinds the OpenCode targets carry only at the workspace level. */
-export const OPENCODE_WORKSPACE_KINDS: readonly Capability[] = ['mcp', 'skill', 'command', 'hook'];
+/**
+ * The resource kinds the OpenCode targets carry only at the workspace level.
+ * `guidance` is included: it is workspace/profile-only on every target.
+ */
+export const OPENCODE_WORKSPACE_KINDS: readonly ResourceKind[] = [
+  'mcp',
+  'skill',
+  'command',
+  'hook',
+  'guidance',
+];
 
 /**
  * The resource kinds the Claude Code target carries only at the workspace level,
  * and therefore only in profile mode. Skills and commands are refused in every
  * mode (they are whole trees, not a structured file or an instruction region),
- * so they are deliberately absent here.
+ * so they are deliberately absent here. Guidance is emitted independently of
+ * the renderer, but it is still a workspace/profile-only surface.
  */
-export const CLAUDE_WORKSPACE_KINDS: readonly Capability[] = ['mcp', 'hook'];
+export const CLAUDE_WORKSPACE_KINDS: readonly ResourceKind[] = ['mcp', 'hook', 'guidance'];
 
 /** The workspace-level resource kinds one target can carry in profile mode. */
-export function workspaceKindsOf(target: SupportedTarget): readonly Capability[] {
+export function workspaceKindsOf(target: SupportedTarget): readonly ResourceKind[] {
   return isOpencodeTarget(target) ? OPENCODE_WORKSPACE_KINDS : CLAUDE_WORKSPACE_KINDS;
 }
 

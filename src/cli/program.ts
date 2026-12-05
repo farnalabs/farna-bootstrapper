@@ -175,10 +175,13 @@ remains the default.`,
     .command('doctor')
     .exitOverride()
     .description('validate the source without rendering or writing anything')
+    .option('--explain <path>', 'print the resolved guidance set and selector chain for a path')
     .option('--json', 'print one JSON object')
-    .action(async (options: { json?: boolean }) => {
+    .action(async (options: { explain?: string; json?: boolean }) => {
       await emit('doctor', options.json === true, context, async () => {
-        const result = await runDoctor(context.cwd);
+        const result = await runDoctor(context.cwd, {
+          ...(options.explain === undefined ? {} : { explain: options.explain }),
+        });
         return {
           payload: {
             schemaVersion: CLI_SCHEMA_VERSION,

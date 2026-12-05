@@ -1,6 +1,6 @@
 import type { Dirent } from 'node:fs';
 import { readdir } from 'node:fs/promises';
-import { isOsMetadataName, OPENCODE_SKILLS_DIR } from '../core/constants.js';
+import { GUIDANCE_OUTPUT_DIR, isOsMetadataName, OPENCODE_SKILLS_DIR } from '../core/constants.js';
 import { compareCodepoints } from '../core/json.js';
 import { containedTarget, lstatOrUndefined } from '../core/paths.js';
 import type { LockFileEntry } from '../lock/lockfile.js';
@@ -105,5 +105,29 @@ export async function findSkillTreeExtras(
   for (const directory of skillDirectories(candidates)) {
     await walk(repoRoot, directory, planned, recordedPaths, found);
   }
+  return found.sort((a, b) => compareCodepoints(a.path, b.path));
+}
+
+/**
+ * An unrecorded file inside the guidance output directory. The directory is
+ * ours only when the plan or the lockfile names a guidance path; without that
+ * reason a user's own `.farna-guidance/` is not ours to inspect. Extras are
+ * reported and never deleted.
+ */
+export async function findGuidanceTreeExtras(
+  repoRoot: string,
+  planned: ReadonlySet<string>,
+  recorded: readonly LockFileEntry[],
+): Promise<StalePath[]> {
+  const recordedPaths = new Set(recorded.map((entry) => entry.path));
+  const candidates = [...planned, ...recordedPaths];
+  const ownsDirectory = candidates.some(
+    (path) => path === GUIDANCE_OUTPUT_DIR || path.startsWith(`${GUIDANCE_OUTPUT_DIR}/`),
+  );
+  if (!ownsDirectory) {
+    return [];
+  }
+  const found: StalePath[] = [];
+  await walk(repoRoot, GUIDANCE_OUTPUT_DIR, planned, recordedPaths, found);
   return found.sort((a, b) => compareCodepoints(a.path, b.path));
 }

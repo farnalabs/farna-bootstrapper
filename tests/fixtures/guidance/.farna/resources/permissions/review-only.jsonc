@@ -1,0 +1,5 @@
+{
+  "kind": "permission",
+  "id": "review-only",
+  "tools": { "read": "allow" }
+}
