@@ -162,4 +162,46 @@ describe('the shipped examples', () => {
       await example.cleanup();
     }
   });
+
+  it('renders the guidance example, explains its scopes, and passes check and doctor', async () => {
+    const example = await copyExample('guidance');
+    try {
+      const generate = await run(example.root, ['generate']);
+      expect(generate.code, generate.stderr).toBe(0);
+      expect(generate.stdout).toContain('target opencode (profile mode, active builder)');
+      expect(existsSync(join(example.root, 'AGENTS.md'))).toBe(true);
+      expect(existsSync(join(example.root, '.farna-guidance/backend-rules.md'))).toBe(true);
+
+      const root = await readFile(join(example.root, 'AGENTS.md'), 'utf8');
+      expect(root).toContain('## Safety spine');
+      expect(root.indexOf('## Safety spine')).toBeLessThan(root.indexOf('## House rules'));
+      expect(root).toContain('`.farna-guidance/backend-rules.md`');
+      const scoped = await readFile(join(example.root, '.farna-guidance/backend-rules.md'), 'utf8');
+      expect(scoped).toContain('Keep database access behind the repository layer.');
+
+      const check = await run(example.root, ['check']);
+      expect(check.code, check.stderr).toBe(0);
+      expect(check.stdout).toContain('check: clean');
+      expect(check.stdout).toContain('4 managed file(s) match a fresh render');
+
+      const doctor = await run(example.root, ['doctor']);
+      expect(doctor.code, doctor.stderr).toBe(0);
+      expect(doctor.stdout).toContain('guidance units');
+      expect(doctor.stdout).toContain('guidance always-on ceiling');
+      expect(doctor.stdout).toContain('guidance safety spine');
+
+      const explain = await run(example.root, ['doctor', '--explain', 'src/db/index.ts']);
+      expect(explain.code, explain.stderr).toBe(0);
+      expect(explain.stdout).toContain('explain src/db/index.ts');
+      expect(explain.stdout).toContain('load  backend-rules');
+      expect(explain.stdout).toContain('matches src/db/index.ts');
+
+      const skipped = await run(example.root, ['doctor', '--explain', 'docs/guide.md']);
+      expect(skipped.code, skipped.stderr).toBe(0);
+      expect(skipped.stdout).toContain('skip  backend-rules');
+      expect(skipped.stdout).toContain('no match');
+    } finally {
+      await example.cleanup();
+    }
+  });
 });

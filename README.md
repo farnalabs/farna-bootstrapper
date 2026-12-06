@@ -11,15 +11,19 @@ actually reads, and prove that the committed output still matches the source.
 and their resources once, under `.farna/`, and it renders the files a harness reads:
 
 - **`generate`** renders every live persona for every configured target, verifies the bytes
-  the renderer produced, and only then writes them. It also writes `.farna/lock.json`, which records
-  what it owns.
+  the renderer produced, and only then writes them. In profile mode it also writes the guidance
+  surface: the root `AGENTS.md` and one `.farna-guidance/<id>.md` per scoped unit. It also writes
+  `.farna/lock.json`, which records what it owns.
 - **`check`** renders the same source into a temporary directory and compares it with the
   repository. Exit `0` when identical, `1` when anything drifted. It never writes.
 - **`init`** creates the source root and the ignore/attribute lines generated output needs.
 - **`doctor`** validates the source without rendering or writing: schema, references, `extends`
-  cycles, the model map, target support, permissions, secret references, paths and profile-mode
-  invariants. It exits `0` when the source is valid; when it is not, it reports the loader's own
-  typed code and exits non-zero.
+  cycles, the model map, target support, permissions, secret references, paths, profile-mode
+  invariants and the guidance surface (scope grammar, root confinement, duplicate ids, orphan
+  guidance, load/scope consistency, the safety spine and the 20 KiB always-on ceiling). `doctor
+  --explain <path>` prints the resolved guidance set and the selector chain for a path, using the
+  same matcher a run uses. It exits `0` when the source is valid; when it is not, it reports the
+  loader's own typed code and exits non-zero.
 - **`report`** prints the measured capability matrix for every supported target, in a human table
   or as one JSON object. It reads no source and writes nothing.
 
@@ -44,19 +48,24 @@ It is a compiler in the useful sense, not a loader:
   and no dependency on Farna Control at build time or run time.
 - **Not a multi-target orchestrator across harness families.** A run renders every configured
   target, but at most one per output-path family: `claudecode` combines with one OpenCode target,
-  and the two OpenCode majors together are refused (`F005_CONFLICT`, exit 2).
+  and the two OpenCode majors together are refused (`F005_CONFLICT`, exit 2). A config that resolves
+  guidance is the one exception: `generate` and `check` require exactly one target, because the root
+  `AGENTS.md` has one owning profile.
 - **Not a replacement for the harness.** It does not claim runtime behaviour. The README's
   capability matrix states what each target carries; the harness remains the authority on what it
   does with it.
 
 ## Status
 
-The latest published release is 0.3.0. This document describes it. It implements five commands
+The latest published release is 0.3.0. This document describes the current code on `main`; the
+changes since 0.3.0 are listed in [CHANGELOG.md](CHANGELOG.md). It implements five commands
 (`init`, `doctor`, `report`, `generate` and `check`), three targets
 (`claudecode`, `opencode` for OpenCode 2.x and `opencodev1` for OpenCode 1.x), agent mode plus
-profile mode on all three targets, six resource kinds (`rule`, `permission`, `mcp`, `skill`,
-`command` and `hook`) with a model class, and composition with one base persona per composed
-persona. A run renders every configured target, at most one per output-path family.
+profile mode on all three targets, seven resource kinds (`rule`, `permission`, `mcp`, `skill`,
+`command`, `hook` and `guidance`) with a model class, and composition with one base persona per
+composed persona. A run renders every configured target, at most one per output-path family.
+Guidance is profile-only, and `generate` and `check` require exactly one configured target; see
+[Guidance](#guidance).
 Everything else is deliberately deferred; see
 [What this slice does not do](#what-this-slice-does-not-do) and
 [Residual risks and known gaps](#residual-risks-and-known-gaps).
@@ -96,9 +105,11 @@ stale render, or a source change that was never regenerated exits `1` and names 
    the active persona's agent file, its `opencode.jsonc` at the repository root, and its skill,
    command and hook output under `.opencode/`; Claude Code in profile mode gets the live persona's
    agent file, `.mcp.json`, `.claude/settings.json` and its instruction text in a region of
-   `CLAUDE.md`.
+   `CLAUDE.md`. A profile source that declares guidance also writes the root `AGENTS.md` (the
+   always-on units plus the scoped router) and one `.farna-guidance/<id>.md` per scoped unit.
 3. `farna-bootstrapper check` renders the same input into a temporary directory and compares it
-   with the repository. Exit `0` when identical, `1` when anything drifted.
+   with the repository, including the guidance tree. Exit `0` when identical, `1` when anything
+   drifted.
 
 `generate` never writes until every gate has passed. Containment means equality, not substring
 presence: each persona's artefact must be a non-empty markdown file whose emitted frontmatter has
@@ -230,10 +241,12 @@ appends only the missing lines, and restores both byte for byte if a later step 
 Add one YAML file per persona under `.farna/personas/`, one Markdown file per rule under
 `.farna/resources/rules/`, and one JSONC file per permission under
 `.farna/resources/permissions/`. The workspace resource kinds live in their own directories:
-`mcp/<id>.jsonc`, `skills/<id>/SKILL.md` (plus any extra files), `commands/<id>.md` and
-`hooks/<id>.jsonc`. They are read and validated in this build. OpenCode carries all four only in
-profile mode; `claudecode` carries `mcp` and `hook` in profile mode and refuses `skill` and
-`command` in every mode. Agent mode refuses a persona that references one of these kinds (F001):
+`mcp/<id>.jsonc`, `skills/<id>/SKILL.md` (plus any extra files), `commands/<id>.md`,
+`hooks/<id>.jsonc` and `guidance/<id>.md`. They are read and validated in this build. OpenCode
+carries these workspace kinds only in profile mode; `claudecode` carries `mcp` and `hook` in
+profile mode and refuses `skill` and `command` in every mode. Guidance is profile-only on every
+target and is covered in [Guidance](#guidance). Agent mode refuses a persona that references one
+of these kinds (F001):
 
 ```yaml
 # .farna/personas/builder.yaml
@@ -539,9 +552,17 @@ opencode or opencodev1, profile mode (active: <id>):
   .opencode/plugins/rulesync-hooks.js   the active persona's carried hooks
                                       (skills, commands and hooks are under .opencode/, not the root)
 
+guidance, profile mode (any target; `generate`/`check` require exactly one configured target):
+  AGENTS.md                         the always-on units and the scoped router (whole file)
+  .farna-guidance/<id>.md           one whole file per scoped unit, outside the harness auto-load set
+
 all targets:
   .farna/lock.json                  the manifest and the source-derived warnings
 ```
+
+The guidance surface is written directly from the resolved source, not by the renderer, and only
+when the live persona declares a guidance unit. `generate` and `check` require exactly one
+configured target when this surface is present; see [Guidance](#guidance).
 
 Every path is conditional on a declaration: a persona with no MCP server emits no
 `opencode.jsonc` or `.mcp.json`, one with no hooks emits no plugin and no `hooks` key, and one with
@@ -582,6 +603,12 @@ The lockfile is the proof of what this tool wrote, and there are three ownership
 - **A managed region of a text file** (`region`). The tool owns only the body between two marker
   lines and records the digest and size of that body plus the `regionId` it owns. `CLAUDE.md` owns
   the `claude-instructions` region.
+
+The guidance surface uses the whole-file shape: the root `AGENTS.md` and every
+`.farna-guidance/<id>.md` are whole-file entries. The root file holds the always-on units and the
+router; each scoped file holds one unit's body. There is no region and no `guidance/manifest.json`.
+`check` compares them byte for byte; an extra file in `.farna-guidance/` is
+`W107_OUTSIDE_OWNERSHIP` drift and is never deleted.
 
 A region's marker lines are complete lines with exactly this syntax:
 
@@ -790,6 +817,283 @@ and generates cleanly.
 A composed persona is one new name. There are no multi-parent unions and no per-target branches
 in the source.
 
+## Guidance
+
+Guidance carries instruction text into a harness without putting it in a persona's prompt. A
+guidance unit is one Markdown file under `.farna/resources/guidance/`. There are two load modes:
+
+- **`always`** (the default) is the always-on surface. Every always-on unit is rendered into the
+  root `AGENTS.md`, so every session pays for it.
+- **`scoped`** is a separate file under `.farna-guidance/`. It is read only when the work touches
+  a path that matches one of its repo-relative globs.
+
+A persona opts in with `resources: [guidance/<id>]`. Guidance is a workspace surface, so it is
+**profile mode only**: exactly one persona is live and owns the root `AGENTS.md`. Agent mode
+refuses a guidance reference with `F001_INVALID_CONFIG`, naming the unit and "requires profile
+mode". A config that resolves guidance must also name **exactly one target** for `generate` and
+`check`, because one root `AGENTS.md` has one owning profile; more than one configured target is
+refused with `F001_INVALID_CONFIG` and the action to remove the other targets or the guidance
+references. `doctor` validates each configured target separately, so it reports the guidance set
+per target without rendering; the one-target refusal is the render/check gate.
+
+The compiler emits the scope into the root `AGENTS.md` router and records it in `.farna/lock.json`.
+The harness loads the scoped file at run time. The compiler cannot make a harness read a file, so
+the router is the instruction, and `doctor --explain` is how you check what a run would select.
+
+### Source shape
+
+```text
+.farna/resources/guidance/<id>.md
+```
+
+The file name is the unit's id. Frontmatter is YAML; the body is Markdown. The schema reference is
+[below](#guidance-schema-reference).
+
+### A complete example
+
+[`examples/guidance/`](examples/guidance/) is a runnable source tree. The important parts:
+
+```yaml
+# .farna/personas/builder.yaml
+kind: persona
+id: builder
+displayName: Builder
+purpose: Writes the change, runs the tests, and follows the repository guidance.
+resources:
+  - guidance/safety-spine
+  - guidance/house-rules
+  - guidance/backend-rules
+  - permission/builder-default
+```
+
+```markdown
+---
+kind: guidance
+id: safety-spine
+displayName: Safety spine
+load: always
+safety: true
+---
+
+Never run a destructive command without an explicit request.
+
+Keep secrets out of committed files.
+```
+
+```markdown
+---
+kind: guidance
+id: house-rules
+displayName: House rules
+---
+
+Write the smallest change that satisfies the ticket.
+```
+
+```markdown
+---
+kind: guidance
+id: backend-rules
+displayName: Backend rules
+load: scoped
+scope:
+  - src/**
+  - "**/src/**"
+---
+
+Keep database access behind the repository layer.
+```
+
+```jsonc
+// .farna/resources/permissions/builder-default.jsonc
+{
+  "kind": "permission",
+  "id": "builder-default",
+  "tools": { "read": "allow", "write": "allow", "edit": "allow", "shell": "allow" }
+}
+```
+
+```jsonc
+// .farna/config.jsonc
+{
+  "schemaVersion": 1,
+  "targets": { "opencode": { "active": "builder" } }
+}
+```
+
+`generate` writes:
+
+```text
+AGENTS.md
+.farna-guidance/backend-rules.md
+.opencode/agents/builder.md
+.farna/lock.json
+```
+
+The runnable example also declares a `command/run-tests`, so its `generate` writes
+`.opencode/commands/run-tests.md` as well; the worked example above is the minimal guidance set.
+
+The root `AGENTS.md` is a whole file:
+
+```markdown
+# Builder guidance
+
+This file is generated by farna-bootstrapper. Edit `.farna/resources/guidance/` and re-run generate; do not edit this file.
+
+## Safety spine
+
+Never run a destructive command without an explicit request.
+
+Keep secrets out of committed files.
+
+## House rules
+
+Write the smallest change that satisfies the ticket.
+
+## Scoped guidance
+
+Read a scoped file when your work touches one of its paths.
+
+- `backend-rules` -> read `.farna-guidance/backend-rules.md` when working on `**/src/**`, `src/**`. Backend rules.
+```
+
+The safety spine is rendered first. The other always-on units follow in id order. The scoped
+files are under `.farna-guidance/`, not a path a harness auto-loads, so they are read only when
+the router tells the agent to read them.
+
+`doctor --explain` answers the selector question with the same matcher a run uses:
+
+```text
+$ farna-bootstrapper doctor --explain src/db/index.ts
+...
+explain src/db/index.ts
+  opencode (profile mode, active builder)
+    load  backend-rules  .farna-guidance/backend-rules.md
+      scope  **/src/**  matches src/db/index.ts
+      scope  src/**  matches src/db/index.ts
+    load  house-rules  AGENTS.md
+    load  safety-spine  AGENTS.md
+
+doctor: ok
+```
+
+A path that matches nothing skips the scoped unit:
+
+```text
+$ farna-bootstrapper doctor --explain docs/guide.md
+...
+explain docs/guide.md
+  opencode (profile mode, active builder)
+    skip  backend-rules  .farna-guidance/backend-rules.md
+      scope  **/src/**  no match
+      scope  src/**  no match
+    load  house-rules  AGENTS.md
+    load  safety-spine  AGENTS.md
+
+doctor: ok
+```
+
+### Loading protocol
+
+A scope entry is a repo-relative glob. Matching follows the workspace Context Router rules:
+
+1. **Repository confinement.** The path must belong to the repository: an absolute path equals the
+   repository root or starts with the root plus a separator. A sibling prefix (`repo-other/...`
+   against `repo/`) never matches.
+2. **Suffix match.** The repo-relative path is normalised to `/`, and the glob is tested against
+   every suffix of it. `src/**` matches `src/a.ts` and also `packages/api/src/a.ts`.
+3. **Case-insensitive.** `SRC/**` and `src/**` match the same paths.
+4. **Every match loads.** If several scoped units match, all of them load. If none matches, no
+   scoped unit loads.
+5. **Glob grammar.** `*` matches within one segment, `**` crosses segments, and `?` matches one
+   non-separator character. A trailing `/**` also matches the directory's own files, so `src/**`
+   matches `src/a.ts`.
+
+Scope entries are canonicalised: the loader sorts them, so the router and the lockfile do not
+depend on the order they were written in. A scope entry that is absolute, contains `..`, names a
+drive letter, is a UNC path, uses a backslash or contains an empty segment is refused with
+`F001_INVALID_CONFIG`. `doctor --explain` additionally refuses a symlinked target or a symlinked
+ancestor with `F003_PATH_UNSAFE`: the profile describes the repository it reads, so it never
+follows a link outside it.
+
+### The safety spine
+
+A unit with `safety: true` is the non-scopable spine. It must be `load: always` and must not
+declare a scope; either violation is `F001_INVALID_CONFIG`. It is rendered before every other
+always-on unit, so a reader meets it first. The safety spine is still part of the 20 KiB always-on
+surface; it is not exempt from the ceiling.
+
+### The 20 KiB ceiling
+
+The root `AGENTS.md` is the always-on surface, and it is paid for on every session. It must be at
+most **20 KiB (20,480 bytes)**. `generate`, `check` and `doctor` measure the rendered root file and
+refuse a larger one with `F001_INVALID_CONFIG`, naming the byte count and the ceiling. The action is
+to move path-specific text into a scoped unit, shorten the always-on units, or split a unit. The
+scoped files under `.farna-guidance/` are not part of this ceiling.
+
+### Composition
+
+Guidance unions across the single-parent `extends` chain. A derived persona may reference a unit
+its base already references; identical content is deduplicated by id and attributed to the most
+derived persona. Two guidance units with one id and different bodies are `F005_CONFLICT`, naming
+both paths. There is no multi-parent composition and no per-target guidance.
+
+### Check and the lockfile
+
+`generate` records the root `AGENTS.md` and every scoped file as whole-file entries in
+`.farna/lock.json`, plus the resolved guidance metadata for the live persona (`id`, `load`, `scope`,
+`safety`, the contributing persona and the content digest). It does not write a
+`guidance/manifest.json`.
+
+`check` compares the guidance tree with a fresh render:
+
+- a missing root `AGENTS.md` or scoped file is drift (`F007_DRIFT`, kind `missing`);
+- a changed file is drift (`F007_DRIFT`, kind `modified`);
+- an extra file inside `.farna-guidance/` is drift (`W107_OUTSIDE_OWNERSHIP`, kind `unexpected`)
+  and is never deleted;
+- a scope change is drift even when the rendered bytes are identical, because the source digest
+  changes; when the source digest is unchanged, the recorded guidance metadata is compared too, so
+  a hand-edited lockfile or a record written before guidance existed is drift as well.
+
+`generate` may remove a recorded guidance file the source no longer produces, under the same
+ownership guards as every other whole file: it must be a recorded regular file in the managed
+location and its bytes must still match the lockfile. An unrecorded file in `.farna-guidance/` is
+reported by `check` and never removed.
+
+### Guidance schema reference
+
+Every field is validated against a strict schema: an unknown key is `F001_INVALID_CONFIG`, not
+ignored. The repository publishes no `$schema` URL, so there is none to add; the guidance
+frontmatter has no `$schema` key.
+
+| Field | Required | Type and values | Default | Refusal |
+|---|---|---|---|---|
+| `kind` | yes | the literal `guidance` | none | any other value is `F001_INVALID_CONFIG` |
+| `id` | yes | lower-case kebab-case, 1 to 64 characters; must equal the file name stem | none | a bad shape, or an id that does not match the file name, is `F001_INVALID_CONFIG` |
+| `displayName` | yes | string, 1 to 80 characters | none | missing, empty or too long is `F001_INVALID_CONFIG` |
+| `load` | no | `always` or `scoped` | `always` | any other value is `F001_INVALID_CONFIG` |
+| `scope` | required for `scoped`; forbidden for `always` | array of 1 to 64 repo-relative globs, each 1 to 512 characters; no duplicates | none | a scoped unit with no scope, an always unit with a scope, or an invalid glob is `F001_INVALID_CONFIG` |
+| `safety` | no | boolean | `false` | `true` with `load: scoped` or with a scope is `F001_INVALID_CONFIG` |
+| body | yes | Markdown after the closing `---`; non-empty | none | an empty body is `F001_INVALID_CONFIG`; a credential-shaped literal is `F002_SECRET_LITERAL`, never echoed |
+
+A unit is one `.md` file directly under `.farna/resources/guidance/`. A directory, a symlink or a
+file with another extension is refused. The file must be UTF-8 without a BOM. The body is
+normalised to LF line endings and one trailing newline, so a CRLF checkout does not change the
+emitted bytes. The frontmatter itself is YAML; duplicate keys are refused.
+
+### What is not in this slice
+
+The following are deliberately not shipped:
+
+- per-directory native `AGENTS.md` files; the surface is one root `AGENTS.md` plus
+  `.farna-guidance/`
+- task tags
+- multi-parent composition
+- a `plugin` resource kind
+- persona knowledge or retrieval
+- multi-target guidance; `generate` and `check` require exactly one target when guidance is
+  resolved
+
 ## Permissions
 
 The canonical categories are `read`, `write`, `edit`, `shell`, `network`, `mcp`, `task` and `*`.
@@ -919,6 +1223,8 @@ src/
   source/         YAML personas; markdown rules, skills and commands; JSONC permissions,
                   MCP servers and hooks; strict frontmatter and reference-only secrets
   compose/        mode resolution, extends resolution, resource union, deny-wins merge, digests
+  guidance/       the scope grammar and matcher, the root and scoped emission, the
+                  always-on ceiling and the selector used by `doctor --explain`
   permissions/    the canonical vocabulary and the Claude Code and OpenCode mappings
   matrix/         the measured capability snapshot and its F010 integrity guard
   materialise/    persona and workspace resources -> rulesync source tree
@@ -942,6 +1248,8 @@ tests/
   fixtures/profile-v1/   OpenCode 1.x profile mode, same source on the V1 target
   fixtures/claudecode-profile/  Claude Code profile mode: the live persona's agent file, .mcp.json,
                         .claude/settings.json and the CLAUDE.md instruction region
+  fixtures/guidance/     the guidance fixture: an always-on safety spine, an always-on unit,
+                        two scoped units, permissions and an MCP server
   golden/                every target's pinned emitted bytes, both OpenCode majors included
   unit/               composition, permissions, fake and mutating renderer gates, loader, init,
                       check, paths, profile mode and orphan removal
@@ -957,7 +1265,9 @@ warning. A `targets` map is keyed by target id; each entry records its `mode` (`
 resolved-but-not-live personas), each **live** persona's composition base and resolved resource ids
 (each with the persona that contributed it, across every loaded kind), a persona digest, an
 order-sensitive permission digest, and every managed file that target produced with its ownership
-shape. A whole-file entry carries its path, size and SHA-256 and no `shape`. A `structured` entry
+shape. A target that resolves guidance also records the resolved guidance metadata: `id`, `load`,
+`scope`, `safety`, the contributing persona, the content digest and, for a scoped unit, its emitted
+path. A whole-file entry carries its path, size and SHA-256 and no `shape`. A `structured` entry
 names the `ownedKeys` it owns and records the digest and size of that subset. A `region` entry names
 its `regionId` and records the digest and size of the body between the marker lines. `configDigest`
 and `warnings` stay run-level because every target shares the config and
@@ -987,6 +1297,9 @@ The generated bytes are the product, so they must not depend on where or when th
 - **Ordering is canonical.** Personas and resources are sorted by kind and codepoint id before
   hashing or writing. Permission records are the one deliberate exception: they keep source order
   because OpenCode is last-match-wins, so the digest is order-sensitive there too.
+- **Guidance bytes are source-derived.** The root `AGENTS.md` and every scoped file contain no
+  timestamp, host or absolute path. Always-on units sort safety first then by id, and scoped units
+  sort by id, so two runs over one source produce identical guidance bytes.
 - **The renderer is pinned.** `rulesync` is pinned to exactly `43.20.1` with a tarball integrity (see
   [The renderer boundary](#the-renderer-boundary)). The lockfile records the pin, not the integrity
   the local package manager happened to write, so two machines that both verified their install -
@@ -1009,6 +1322,10 @@ cross-machine determinism follows from the same rules, and CI runs on Linux and 
 imports `rulesync`, and `src/cli/main.ts` is the only place that binds the real implementation.
 Unit tests use an independent fake renderer, so the failure modes the port exists to catch can be
 exercised without the network or the real renderer.
+
+Guidance is not a renderer artefact: `prepareTarget` writes `AGENTS.md` and `.farna-guidance/`
+directly from the resolved source, then verifies the renderer's artefacts separately. A guidance
+path that collides with a renderer artefact is refused.
 
 `rulesync` is pinned to exactly `43.20.1` with a tarball integrity. The lockfile records that pin,
 and `check` compares it with the installed package before any byte comparison. The renderer
@@ -1077,8 +1394,9 @@ what it created if it subsequently fails.
 
 ## Examples
 
-Three complete source trees live in [`examples/`](examples/). All are exercised by the test suite:
-the built CLI generates each one in a temporary copy and `check` must exit `0`.
+Four complete source trees live in [`examples/`](examples/). All are exercised by the test suite:
+the built CLI generates each one in a temporary copy and `check` must exit `0`. The guidance
+example also runs `doctor` and `doctor --explain` in its test.
 
 - [`examples/claude-code/`](examples/claude-code/) - two personas (`builder`, `reviewer`) in agent
   mode on the `claudecode` target, with two rules and a real read-only reviewer restriction. Run it
@@ -1090,6 +1408,10 @@ the built CLI generates each one in a temporary copy and `check` must exit `0`.
 - [`examples/opencode-v1/`](examples/opencode-v1/) - the same source tree on the `opencodev1` target
   (OpenCode 1.x, `opencode-ai`): the V1 agent frontmatter, the flat `mcp` map, the V1 command
   frontmatter and the `RulesyncHooksPlugin`. It writes the same paths as the V2 example.
+- [`examples/guidance/`](examples/guidance/) - profile mode on the `opencode` target with a scoped
+  guidance surface: one always-on safety spine, one ordinary always-on unit, one scoped unit and
+  one permission. It writes the root `AGENTS.md` and `.farna-guidance/backend-rules.md`, and its
+  README shows the `doctor --explain` output for a matching and a non-matching path.
 
 Each example has its own README with the exact commands and the files it writes. None commits
 generated output; the example is the source tree.
@@ -1118,12 +1440,16 @@ Deliberately out of scope:
 - `patch` and `replaceWith` on a persona resource reference; `targets` filters on personas and
   resources; `--strict`; `--accept-config` gating; `.farna/local.jsonc`
 - removing a recorded orphan that is not in a managed location: a path outside `.claude/agents/`,
-  `.opencode/`, `opencode.jsonc`, `.mcp.json`, `.claude/settings.json` or `CLAUDE.md` is refused
-  rather than deleted, because ownership cannot be proven; an empty directory left after a skill's
-  last file is removed is not swept
-- `AGENTS.md` as a managed region: `CLAUDE.md` is the only instruction file this build owns a region
-  of. Nested regions and two targets owning two regions of one file are also not supported; a region
-  exists only in a path the plan claims and records
+  `.opencode/`, `opencode.jsonc`, `.mcp.json`, `.claude/settings.json`, `CLAUDE.md`, `AGENTS.md` or
+  `.farna-guidance/` is refused rather than deleted, because ownership cannot be proven; an empty
+  directory left after a skill's last file is removed is not swept
+- `AGENTS.md` as a managed **region**: `CLAUDE.md` is the only instruction file this build owns a
+  region of. `AGENTS.md` is now a whole-file guidance output in profile mode (see
+  [Guidance](#guidance)); it is not a region. Nested regions and two targets owning two regions of
+  one file are also not supported; a region exists only in a path the plan claims and records
+- per-directory native `AGENTS.md` files, task tags, multi-parent composition, a `plugin` resource
+  kind, persona knowledge or retrieval, and multi-target guidance; guidance is one root `AGENTS.md`
+  plus `.farna-guidance/`, and `generate`/`check` require exactly one target when it is resolved
 
 Recursive deletion is limited to directories the tool created. There are three sites:
 `src/render/stage.ts` removes the disposable `mkdtemp` stage, and `src/render/generate-lock.ts`
@@ -1196,10 +1522,11 @@ These are deliberate limits of the current controls, stated rather than implied 
 - **Unrecorded files are not drift.** With a lockfile present, `check` compares the paths in the
   fresh plan (missing or changed) and the paths the committed lockfile records (an output the source
   no longer produces). A file the user keeps in a managed directory is not this tool's output, so it
-  is neither reported nor followed; a repository may keep its own commands and its own skill
+  is   neither reported nor followed; a repository may keep its own commands and its own skill
   directories. The exceptions are an extra file inside a recorded or planned skill directory
-  (`W107`) and a missing lockfile, which refuses rather than guessing (see *A missing lockfile*). A
-  symlink at a *managed* path is still drift, and a symlinked ancestor is still refused.
+  (`W107`), an extra file inside the managed `.farna-guidance/` directory (`W107`), and a missing
+  lockfile, which refuses rather than guessing (see *A missing lockfile*). A symlink at a *managed*
+  path is still drift, and a symlinked ancestor is still refused.
 - **The hooks plugin is verified by structure, with one provenance gap.** Containment compares the
   commands, events and matchers the plugin registers. rulesync escapes a hook command for a template
   literal (backslashes doubled, backticks and `${` prefixed with a backslash); the gate undoes that
@@ -1217,6 +1544,18 @@ These are deliberate limits of the current controls, stated rather than implied 
 - **Skill extra files must be UTF-8.** The managed-output pipeline compares and writes text, so a
   binary asset inside a skill directory is refused (F001) rather than carried; decoding and
   re-encoding a valid UTF-8 file is byte-identical.
+- **The harness must honour the router.** The compiler emits the router and records the scope, but
+  it cannot make a harness read a scoped file. A harness that does not implement the Context Router
+  rules would not load the same set; the compiler's matcher and `doctor --explain` are the contract
+  this tool can prove.
+- **Guidance is single-target in this slice.** `generate` and `check` require exactly one target when
+  guidance is resolved, because the root `AGENTS.md` has one owning profile. Multi-target guidance
+  is deferred.
+- **The 20 KiB ceiling is on the root file only.** The scoped files under `.farna-guidance/` are
+  separate and are not counted; each scoped source file is bounded by the 4 MiB source read bound,
+  not by the ceiling.
+- **`doctor --explain` is a static answer.** It resolves the path you give it against the
+  repository; it does not watch a harness or a run.
 
 ## Behaviour notes
 
@@ -1254,6 +1593,26 @@ rendered by the pinned renderer and verified before a byte is written.
   the marker lines, so prose outside them is the user's and is never drift.
 - **Orphan removal is limited to recorded regular files in managed locations.** A symlink, a
   directory, an edited file or an unrecorded user file is never removed.
+- **Guidance is profile-only and single-target.** A guidance reference in agent mode is `F001`
+  ("requires profile mode"); `generate` and `check` refuse a config with more than one target that
+  resolves guidance (`F001`, "guidance requires exactly one configured target in this slice"). The
+  root `AGENTS.md` has one owning profile.
+- **The root `AGENTS.md` is generated.** Edit `.farna/resources/guidance/` and re-run `generate`;
+  the file's own header says the same. The scoped files under `.farna-guidance/` are generated too
+  and are not auto-loaded by a harness.
+- **The router is prose; the compiler emits and records the scope.** The compiler cannot make a
+  harness read a scoped file. `doctor --explain <path>` answers what a run would select with the
+  same matcher.
+- **Scope order is canonical.** The loader sorts scope entries, so the router and the lockfile do
+  not depend on the order they were written in. A scope edit is drift even when the rendered bytes
+  are identical.
+- **The always-on surface has a hard 20 KiB ceiling.** The ceiling is the rendered root `AGENTS.md`;
+  a scoped file is not part of it.
+- **A credential-shaped literal in a guidance body is refused.** `F002_SECRET_LITERAL` names the
+  unit and line, never the value.
+- **Guidance is not a renderer artefact.** The build writes `AGENTS.md` and `.farna-guidance/`
+  directly from the resolved source, then verifies the renderer's artefacts separately. A guidance
+  path that collides with a renderer artefact is refused.
 
 ## Develop
 

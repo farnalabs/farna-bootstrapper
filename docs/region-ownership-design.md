@@ -7,6 +7,10 @@ that describes them. The rest of this document is the record as written, and its
 the current code or about what the renderer emits were observed at the commit this note was written
 against.
 
+> **Update (guidance).** `AGENTS.md` is now a shipped surface, but not as a region: the guidance
+> feature emits it as a whole file in profile mode (see the README's Guidance section). The
+> out-of-scope list below records the state at the commit this note was written against.
+
 ### The problem
 
 The tool owns whole files. A managed path is either a whole file it writes and compares byte for
@@ -50,8 +54,10 @@ This proposal does not add, and the slices in section 10 do not touch:
   it finds by name;
 - two targets owning two regions of one file; one file has one owning target;
 - a general-purpose Markdown editor; the body is replaced as bytes and never parsed or reformatted;
-- `AGENTS.md` as a shipped surface. The primitive is target-neutral, but the only instruction file
-  the pinned renderer names for a supported target is `CLAUDE.md` (measured in section 3);
+- `AGENTS.md` as a shipped surface at the time of this note. The primitive is target-neutral, but
+  the only instruction file the pinned renderer names for a supported target was `CLAUDE.md`
+  (measured in section 3); guidance later shipped `AGENTS.md` as a whole file, not a region (see
+  the README);
 - skills and commands on `claudecode`, which the renderer can emit but this design does not carry
   (section 8 records why).
 
