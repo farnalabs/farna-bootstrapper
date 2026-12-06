@@ -8,6 +8,8 @@ release may contain a breaking change; every change of that kind is listed under
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-06
+
 ### Added
 
 - **Scoped guidance for profile mode.** A new `guidance` resource kind stores one Markdown unit per
@@ -31,6 +33,9 @@ release may contain a breaking change; every change of that kind is listed under
   are identical. `doctor` validates the scope grammar and root confinement, orphan guidance, load /
   scope consistency, the safety spine and a 20 KiB always-on ceiling, and `doctor --explain <path>`
   prints the resolved set and the selector chain for a path using the same matcher as a run.
+- **A runnable guidance example.** [`examples/guidance/`](examples/guidance/) is a profile-mode
+  source tree with one always-on safety spine and two scoped units, and its own README walks through
+  what each scope selects and how `doctor --explain` reports it.
 
 ### Changed
 
@@ -339,7 +344,8 @@ output still matches the source.
   runner does not grant), the POSIX mode assertions, the FIFO cases and the install-layout suite are
   skipped on Windows; CI runs them on Linux.
 
-[Unreleased]: https://github.com/farnalabs/farna-bootstrapper/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/farnalabs/farna-bootstrapper/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/farnalabs/farna-bootstrapper/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/farnalabs/farna-bootstrapper/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/farnalabs/farna-bootstrapper/compare/v0.1.3...v0.2.0
 [0.1.3]: https://github.com/farnalabs/farna-bootstrapper/compare/v0.1.2...v0.1.3
