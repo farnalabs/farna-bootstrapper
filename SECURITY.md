@@ -53,9 +53,9 @@ Out of scope:
   project (you may also tell us, but the fix belongs upstream);
 - anything that requires an attacker to already control the machine, the repository or the
   developer's account;
-- findings that only restate a limitation documented in the README's
-  [Residual risks and known gaps](README.md#residual-risks-and-known-gaps) — those are known and
-  stated, not new vulnerabilities;
+- findings that only restate a limitation documented in the
+  [known limits](docs/design.md#known-limits) — those are known and stated, not new
+  vulnerabilities;
 - social engineering, physical access and denial of service against a third-party registry.
 
 ## What the product does and does not do
