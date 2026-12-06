@@ -74,6 +74,13 @@ export function isManagedOutputPath(path: string): boolean {
   if (path === GUIDANCE_ROOT_FILE) {
     return true;
   }
+  // A native guidance unit is recorded as `<directory>/AGENTS.md`, so a recorded
+  // path whose basename is `AGENTS.md` is output this build produced. The
+  // ownership guards still require it to be recorded and byte-equal before it
+  // can be removed.
+  if (path.endsWith(`/${GUIDANCE_ROOT_FILE}`) && path.length > GUIDANCE_ROOT_FILE.length + 1) {
+    return true;
+  }
   if (path.startsWith(`${GUIDANCE_OUTPUT_DIR}/`) && path.length > GUIDANCE_OUTPUT_DIR.length + 1) {
     return true;
   }

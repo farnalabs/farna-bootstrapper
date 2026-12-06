@@ -5,7 +5,7 @@ import { configuredTargets } from '../config/targets.js';
 import { DEFAULT_TARGET, LOCK_PATH, type SupportedTarget } from '../core/constants.js';
 import { invalidConfig, rendererMismatch } from '../core/errors.js';
 import { compareCodepoints, sha256Hex } from '../core/json.js';
-import { assertGuidanceCeiling, guidanceFiles } from '../guidance/emit.js';
+import { assertGuidanceCeiling, assertGuidanceSafety, guidanceFiles } from '../guidance/emit.js';
 import {
   buildLockfile,
   type LockfileRenderer,
@@ -215,6 +215,7 @@ export async function prepareTarget(
     // renderer emits for every persona, and an agent-mode source can never
     // reach this point with a guidance unit.
     assertGuidanceCeiling(source);
+    assertGuidanceSafety(source);
     const guidance = guidanceFiles(source);
     const rendererFiles: RenderedFile[] = [...verified.entries()]
       .map(([path, bytes]) => annotateOwnership({ path, bytes }))

@@ -17,6 +17,7 @@ import {
 } from '../core/constants.js';
 import { conflict, invalidConfig } from '../core/errors.js';
 import { canonicalJson, compareCodepoints, sha256Hex } from '../core/json.js';
+import { guidanceDirectoryProblem, nativeDirectoryConflict } from '../guidance/directory.js';
 import {
   emptyResolvedPermissions,
   mapOpencodePermissions,
@@ -117,6 +118,8 @@ export type ResolvedGuidance = {
   id: string;
   displayName: string;
   load: GuidanceResource['load'];
+  emit: GuidanceResource['emit'];
+  directory?: string | undefined;
   scope: string[];
   safety: boolean;
   body: string;
@@ -607,6 +610,8 @@ function resolveOne(
           id: guidance.id,
           displayName: guidance.displayName,
           load: guidance.load,
+          emit: guidance.emit,
+          ...(guidance.directory === undefined ? {} : { directory: guidance.directory }),
           scope: guidance.scope,
           safety: guidance.safety,
           body: guidance.body,
@@ -812,6 +817,56 @@ export function resolveSource(
       });
     }
     guidanceById.set(unit.id, unit.sha256);
+  }
+
+  // Defence in depth over a hand-built source: the loader already refuses these,
+  // but the resolver is usable directly and must never emit a native file that
+  // overlaps another or carries the safety spine off the always-on root.
+  const nativeDirectories = source.guidance
+    .filter((unit) => unit.emit === 'native' && unit.directory !== undefined)
+    .map((unit) => unit.directory as string);
+  const overlap = nativeDirectoryConflict(nativeDirectories);
+  if (overlap !== undefined) {
+    throw invalidConfig(`native guidance directories overlap: ${overlap}`, {
+      subject: source.guidance.map((unit) => unit.path).join(', '),
+      action:
+        'give each native unit a disjoint directory; nested per-directory guidance is refused in this slice',
+    });
+  }
+  for (const unit of source.guidance) {
+    if (unit.safety && (unit.load !== 'always' || unit.emit !== 'router')) {
+      throw invalidConfig('the safety spine must be always-on and router-emitted', {
+        subject: unit.path,
+        action:
+          'set load: always and emit: router on a safety unit; a native file cannot be its sole carrier',
+      });
+    }
+    if (unit.emit === 'native') {
+      if (unit.load !== 'scoped') {
+        throw invalidConfig('a native guidance unit must be load: scoped', {
+          subject: unit.path,
+          action: 'set load: scoped; the always-on surface is the root AGENTS.md',
+        });
+      }
+      if (unit.directory === undefined) {
+        throw invalidConfig('a native guidance unit must declare a directory', {
+          subject: unit.path,
+          action: 'add the repo-relative directory the native AGENTS.md is written into',
+        });
+      }
+      const problem = guidanceDirectoryProblem(unit.directory);
+      if (problem !== undefined) {
+        throw invalidConfig(`invalid native guidance directory "${unit.directory}": ${problem}`, {
+          subject: unit.path,
+          action: 'use a disjoint, root-confined directory that is not .farna-guidance',
+        });
+      }
+    } else if (unit.directory !== undefined) {
+      throw invalidConfig('only a native guidance unit declares a directory', {
+        subject: unit.path,
+        action: 'remove directory, or set emit: native',
+      });
+    }
   }
 
   // The committed selection is validated even when `--persona` overrides it: a

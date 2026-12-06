@@ -1,7 +1,9 @@
 import { join } from 'node:path';
+import { loadConfig } from '../../config/load.js';
 import {
   DRIFT_CODE,
   EXIT,
+  guidanceNativePath,
   LOCK_PATH,
   MANAGED_FILE_MAX_BYTES,
   MODE_PROFILE,
@@ -13,6 +15,7 @@ import { FarnaError } from '../../core/errors.js';
 import { decodeUtf8, readBoundedBytes } from '../../core/fs.js';
 import { compareCodepoints } from '../../core/json.js';
 import { assertRealDirectory, containedTarget, lstatOrUndefined } from '../../core/paths.js';
+import { computeProfileTreeSha, inventoryGuidanceTree } from '../../guidance/inventory.js';
 import {
   entryKey,
   type LockFileEntry,
@@ -86,6 +89,12 @@ export type CheckResult = {
   drift: DriftItem[];
   /** Run-level paths deliberately not compared, with the reason. Never drift. */
   pending: PendingItem[];
+  /**
+   * Deterministic digest of the generated profile tree as it exists on disk. A
+   * pipeline compares this against the tree a run observed. Present only when
+   * the source declares guidance; never recorded in the lockfile.
+   */
+  profileTreeSha?: string;
   warnings: Warning[];
 };
 
@@ -369,6 +378,8 @@ export async function runCheck(
       const expectedGuidance = target.source.guidance.map((unit) => ({
         id: unit.id,
         load: unit.load,
+        emit: unit.emit,
+        directory: unit.directory ?? null,
         scope: [...unit.scope].sort(compareCodepoints),
         safety: unit.safety,
         fromPersona: unit.fromPersona,
@@ -377,6 +388,9 @@ export async function runCheck(
       const recorded = recordedGuidance.map((unit) => ({
         id: unit.id,
         load: unit.load,
+        // A record written before native guidance existed is the router shape.
+        emit: unit.emit ?? 'router',
+        directory: unit.directory ?? null,
         scope: [...unit.scope].sort(compareCodepoints),
         safety: unit.safety,
         fromPersona: unit.fromPersona,
@@ -398,6 +412,58 @@ export async function runCheck(
       notLive: target.source.notLive,
       checked: target.files.map((file) => file.path),
       drift,
+    });
+  }
+
+  // The guidance inventory applies only when the source declares guidance: a
+  // repository with no guidance is never failed for an unrelated AGENTS.md. It
+  // walks the profile root without following symlinks and classifies every
+  // AGENTS.md it finds, so a file outside the plan cannot shadow or contradict a
+  // native one unnoticed. The profile tree digest is computed over the same
+  // checked tree so a pipeline can compare it with the tree a run observed.
+  let profileTreeSha: string | undefined;
+  const guidanceTarget = prepared.targets.find((target) => target.source.guidance.length > 0);
+  if (guidanceTarget !== undefined) {
+    const config = await loadConfig(repoRoot);
+    const recordedGuidance = lockfile?.targets[guidanceTarget.source.target]?.guidance ?? [];
+    const nativeDirectories = new Set<string>();
+    for (const unit of guidanceTarget.source.guidance) {
+      if (unit.emit === 'native' && unit.directory !== undefined) {
+        nativeDirectories.add(unit.directory);
+      }
+    }
+    for (const record of recordedGuidance) {
+      if ((record.emit ?? 'router') === 'native' && record.directory !== undefined) {
+        nativeDirectories.add(record.directory);
+      }
+    }
+    const nativePaths = [...nativeDirectories].map(guidanceNativePath);
+    const inventory = await inventoryGuidanceTree(repoRoot, {
+      lockfile,
+      nativeDirectories: [...nativeDirectories],
+      nativePaths,
+      userOwned: config.guidance?.userOwned ?? [],
+    });
+    const bucket = targets.find((target) => target.target === guidanceTarget.source.target);
+    if (bucket !== undefined) {
+      const already = new Set(bucket.drift.map((item) => item.path));
+      for (const issue of inventory.issues) {
+        if (already.has(issue.path)) {
+          continue;
+        }
+        bucket.drift.push({
+          code: issue.code,
+          path: issue.path,
+          kind: issue.kind,
+          detail: `inventory: ${issue.detail}`,
+        });
+        already.add(issue.path);
+      }
+      bucket.drift.sort((a, b) => compareCodepoints(a.path, b.path));
+    }
+    profileTreeSha = await computeProfileTreeSha(repoRoot, {
+      nativePaths,
+      activePersona: guidanceTarget.source.active,
     });
   }
 
@@ -469,6 +535,7 @@ export async function runCheck(
     checked: runChecked,
     drift: runDrift,
     pending: runPending,
+    ...(profileTreeSha === undefined ? {} : { profileTreeSha }),
     warnings: prepared.warnings,
   };
 }

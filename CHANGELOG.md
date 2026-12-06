@@ -8,6 +8,41 @@ release may contain a breaking change; every change of that kind is listed under
 
 ## [Unreleased]
 
+### Added
+
+- **Per-directory native guidance.** A guidance unit may now declare `emit: native` (the default
+  remains `emit: router`). A native unit must be `load: scoped` and name a repo-relative
+  `directory`; the build writes `<directory>/AGENTS.md` as a generated whole file instead of a
+  `.farna-guidance/<id>.md` router file. The `scope` stays the selector the router and
+  `doctor --explain` use; the `directory` is where the file is written. The root `AGENTS.md` router
+  lists each native file with its directory and scope beside the router-emitted scoped files.
+  `directory` is repo-relative and root-confined, may not be `.` or `.farna-guidance` (or a
+  descendant), and may not nest with another native directory; the refusal is
+  `F001_INVALID_CONFIG`. Two native units writing one file are refused too.
+- **`check` inventories every `AGENTS.md`.** When the source declares guidance, `check` walks the
+  profile root without following symbolic links (excluding `.git` and `node_modules`) and
+  classifies each `AGENTS.md`: recorded and byte-equal passes; recorded and drifted is drift;
+  unrecorded fails closed naming the path; a user-owned file passes only when declared in
+  `guidance.userOwned: [{path, sha256}]` with a matching digest; a symlinked file or a symlinked
+  ancestor fails; nesting with a native directory fails. A repository with no guidance is not
+  failed for an unrelated `AGENTS.md`.
+- **Profile tree SHA.** `check` computes a deterministic digest of the generated profile tree (the
+  root and native `AGENTS.md`, every `.farna-guidance/**` file, the generated
+  `.opencode/agents/<persona>.md` and `.farna/lock.json`) and prints `profile_tree_sha: <hex>` with
+  the JSON field `profileTreeSha`, so a pipeline can compare the checked tree with the tree a run
+  observed. The digest is an observed value and is never written to the lockfile.
+- **Guidance capability row.** `report` and the generated capability page now carry a `guidance`
+  capability per target. The workspace axis is `emulated`, not `native`: the compiler emits the
+  files but hierarchical loading by a harness is not measured in this release; a harness presence
+  probe is the next change.
+
+### Changed
+
+- **The safety spine remains always-on.** A `safety: true` unit must be `always` and router-emitted;
+  a native per-directory file can never be the sole carrier of a safety control.
+- **`guidance` is now a measured capability** in `report` and `docs/capability-matrix.md` (eight
+  columns instead of seven).
+
 ## [0.4.0] - 2026-12-06
 
 ### Added

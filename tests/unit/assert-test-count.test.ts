@@ -25,8 +25,8 @@ function passed(count: number): Array<{ status: string }> {
 
 function report(overrides: Partial<Report> = {}): Report {
   const base: Report = {
-    numTotalTests: 700,
-    numPassedTests: 700,
+    numTotalTests: 800,
+    numPassedTests: 800,
     numFailedTests: 0,
     numPendingTests: 0,
     numTodoTests: 0,
@@ -92,11 +92,11 @@ describe('the test-count gate', () => {
   it('passes a fabricated report whose totals add up', async () => {
     const result = await runGate(report());
     expect(result.code).toBe(0);
-    expect(result.stdout).toContain('of 700 tests passed');
+    expect(result.stdout).toContain('of 800 tests passed');
   });
 
   it('fails on a test.todo, which is collected but asserts nothing', async () => {
-    const result = await runGate(report({ numTodoTests: 1, numPassedTests: 199 }));
+    const result = await runGate(report({ numTodoTests: 1, numPassedTests: 799 }));
     expect(result.code).toBe(1);
     expect(result.stderr).toContain('TODO');
   });

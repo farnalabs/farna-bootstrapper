@@ -2,20 +2,28 @@ import type { ResolvedGuidance, ResolvedSource } from '../compose/resolve.js';
 import {
   GUIDANCE_ALWAYS_MAX_BYTES,
   GUIDANCE_ROOT_FILE,
+  guidanceNativePath,
   guidanceOutputPath,
 } from '../core/constants.js';
 import { invalidConfig } from '../core/errors.js';
 import { compareCodepoints } from '../core/json.js';
 import type { RenderedFile } from '../lock/lockfile.js';
+import { isRepoPathInsideDirectory } from './directory.js';
 import { matchScopes, type ScopeMatch } from './scope.js';
 
 /**
  * The generated guidance surface.
  *
  * Guidance is authored once under `.farna/resources/guidance/` and compiled into
- * two shapes: the root instruction file a profile owns, and one scoped file per
- * scoped unit. Nothing here depends on the renderer, the clock, the host or an
- * absolute path, so two runs over one source are byte-identical.
+ * two shapes:
+ *
+ * - the root instruction file a profile owns, which carries every always-on
+ *   unit and the router that lists each scoped unit (router-emitted or native);
+ * - one file per scoped unit: `.farna-guidance/<id>.md` for a router unit, or
+ *   the whole `<directory>/AGENTS.md` for a native unit.
+ *
+ * Nothing here depends on the renderer, the clock, the host or an absolute path,
+ * so two runs over one source are byte-identical.
  */
 
 const HEADER =
@@ -38,9 +46,31 @@ function scopedGuidance(guidance: readonly ResolvedGuidance[]): ResolvedGuidance
     .sort((a, b) => compareCodepoints(a.id, b.id));
 }
 
+function routerGuidance(guidance: readonly ResolvedGuidance[]): ResolvedGuidance[] {
+  return scopedGuidance(guidance).filter((unit) => unit.emit === 'router');
+}
+
+function nativeGuidance(guidance: readonly ResolvedGuidance[]): ResolvedGuidance[] {
+  return scopedGuidance(guidance).filter((unit) => unit.emit === 'native');
+}
+
+function scopeList(unit: ResolvedGuidance): string {
+  return unit.scope.map((entry) => `\`${entry}\``).join(', ');
+}
+
 function routerLine(unit: ResolvedGuidance): string {
-  const scope = unit.scope.map((entry) => `\`${entry}\``).join(', ');
-  return `- \`${unit.id}\` -> read \`${guidanceOutputPath(unit.id)}\` when working on ${scope}. ${unit.displayName}.`;
+  return `- \`${unit.id}\` -> read \`${guidanceOutputPath(unit.id)}\` when working on ${scopeList(unit)}. ${unit.displayName}.`;
+}
+
+/**
+ * A native unit's router line names the file the harness loads at that
+ * directory as well as the scope that tells the agent when to read it. The
+ * directory is printed so a reader can see where the file lives without asking
+ * the compiler.
+ */
+function nativeRouterLine(unit: ResolvedGuidance): string {
+  const directory = unit.directory as string;
+  return `- \`${unit.id}\` -> read \`${guidanceNativePath(directory)}\` for work under \`${directory}\` when it touches ${scopeList(unit)}. ${unit.displayName}.`;
 }
 
 /** The whole root instruction file for a generated profile. */
@@ -51,25 +81,44 @@ export function renderGuidanceRoot(source: ResolvedSource): string {
   for (const unit of alwaysGuidance(source.guidance)) {
     lines.push(`## ${unit.displayName}`, '', unit.body.replace(/\n$/, ''), '');
   }
-  const scoped = scopedGuidance(source.guidance);
-  if (scoped.length > 0) {
+  // The router lists every scoped unit, whatever its emit shape, in id order,
+  // so the root file stays one deterministic instruction: read the scoped file,
+  // or read the native file that sits at the directory.
+  const routed = scopedGuidance(source.guidance);
+  if (routed.length > 0) {
     lines.push(
       '## Scoped guidance',
       '',
       'Read a scoped file when your work touches one of its paths.',
     );
     lines.push('');
-    for (const unit of scoped) {
-      lines.push(routerLine(unit));
+    for (const unit of routed) {
+      lines.push(unit.emit === 'native' ? nativeRouterLine(unit) : routerLine(unit));
     }
     lines.push('');
   }
   return `${lines.join('\n').replace(/\n+$/, '')}\n`;
 }
 
-/** The whole file for one scoped guidance unit. */
+/** The whole file for one router-emitted scoped guidance unit. */
 export function renderScopedGuidance(unit: ResolvedGuidance): string {
   return unit.body;
+}
+
+/**
+ * The whole file for one native guidance unit: the generated header plus the
+ * unit body. It is a whole-file lockfile record, so a hand edit is drift.
+ */
+export function renderNativeGuidance(unit: ResolvedGuidance): string {
+  return `${HEADER}\n\n${unit.body}`;
+}
+
+/** The emitted path of one scoped unit, whatever its emit shape. */
+export function guidancePathOf(unit: ResolvedGuidance): string {
+  if (unit.emit === 'native') {
+    return guidanceNativePath(unit.directory as string);
+  }
+  return guidanceOutputPath(unit.id);
 }
 
 /** Every guidance path a profile emits, canonically ordered. */
@@ -77,10 +126,9 @@ export function expectedGuidancePaths(source: ResolvedSource): string[] {
   if (source.guidance.length === 0) {
     return [];
   }
-  return [
-    GUIDANCE_ROOT_FILE,
-    ...scopedGuidance(source.guidance).map((unit) => guidanceOutputPath(unit.id)),
-  ].sort(compareCodepoints);
+  return [GUIDANCE_ROOT_FILE, ...scopedGuidance(source.guidance).map(guidancePathOf)].sort(
+    compareCodepoints,
+  );
 }
 
 /** The rendered files, ready to be annotated, locked and committed. */
@@ -89,8 +137,14 @@ export function guidanceFiles(source: ResolvedSource): RenderedFile[] {
     return [];
   }
   const files: RenderedFile[] = [{ path: GUIDANCE_ROOT_FILE, bytes: renderGuidanceRoot(source) }];
-  for (const unit of scopedGuidance(source.guidance)) {
+  for (const unit of routerGuidance(source.guidance)) {
     files.push({ path: guidanceOutputPath(unit.id), bytes: renderScopedGuidance(unit) });
+  }
+  for (const unit of nativeGuidance(source.guidance)) {
+    files.push({
+      path: guidanceNativePath(unit.directory as string),
+      bytes: renderNativeGuidance(unit),
+    });
   }
   return files.sort((a, b) => compareCodepoints(a.path, b.path));
 }
@@ -117,17 +171,47 @@ export function assertGuidanceCeiling(source: ResolvedSource): void {
   }
 }
 
+/**
+ * The safety invariant: a scoped or native file is never the sole carrier of a
+ * safety control. The always-on root keeps the safety spine, so a native unit
+ * (which is `load: scoped`) can never be `safety: true`.
+ */
+export function assertGuidanceSafety(source: ResolvedSource): void {
+  for (const unit of source.guidance) {
+    if (!unit.safety) {
+      continue;
+    }
+    if (unit.load !== 'always' || unit.emit !== 'router' || unit.scope.length > 0) {
+      throw invalidConfig('the safety spine must be always-on and router-emitted', {
+        subject: unit.path,
+        action:
+          'set load: always and emit: router and remove the scope; the always-on root AGENTS.md carries the safety spine',
+      });
+    }
+  }
+}
+
 /** One scoped unit's selector result, including every scope in its chain. */
 export type GuidanceSelector = {
   unit: ResolvedGuidance;
-  /** `always` units are always selected; `scoped` units are selected by path. */
+  /** `always` units are always selected; a scoped unit is selected by path. */
   selected: boolean;
   scopes: ScopeMatch[];
+  /**
+   * For a native unit, whether the explained path is inside the unit's
+   * directory. Absent for an always-on or router unit.
+   */
+  directoryMatch?: boolean;
 };
 
 /**
  * The selector chain for one repo-relative path. This is the same matcher the
  * router and emission use, so `doctor --explain` cannot disagree with a run.
+ *
+ * A native unit is selected only when the path is inside the directory its
+ * file lives in AND the scope matches: the harness loads the per-directory file
+ * for that directory, and the scope narrows when it is relevant. A path outside
+ * the directory never selects the native file.
  */
 export function explainGuidance(
   guidance: readonly ResolvedGuidance[],
@@ -140,6 +224,16 @@ export function explainGuidance(
         return { unit, selected: true, scopes: [] };
       }
       const scopes = matchScopes(unit.scope, repoRelative);
+      if (unit.emit === 'native') {
+        const directoryMatch =
+          unit.directory !== undefined && isRepoPathInsideDirectory(unit.directory, repoRelative);
+        return {
+          unit,
+          selected: directoryMatch && scopes.some((scope) => scope.matched),
+          scopes,
+          directoryMatch,
+        };
+      }
       return { unit, selected: scopes.some((scope) => scope.matched), scopes };
     });
 }
