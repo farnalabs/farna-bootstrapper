@@ -414,6 +414,26 @@ The pin is provenance, not a sandbox. It ties the committed bytes to a published
 integrity is verifiable, but it does not make an unverifiable install verified, and it does not detect
 a renderer patched in place behind the same package metadata.
 
+## Warnings
+
+A warning is a report, not a failure: it never changes what is rendered, and a run that emits one
+still exits `0` unless it records a refusal (a typed error, not a warning). The severity is part of
+the code's definition, never set by a flag.
+
+| Code | What it reports |
+|---|---|
+| `W101_CAPABILITY_DROPPED` | A resolved capability the target cannot carry was not emitted. In profile mode this is a hook the target cannot represent (OpenCode's `session-end` or a matcher on a non-tool event, or a stop matcher on `claudecode`). Never a silent omission. |
+| `W106_DENY_WINS` | Two permission resources disagreed on a category; the stricter value won, and the removal is named. |
+| `W107_OUTSIDE_OWNERSHIP` | An unrecorded file sits inside a managed skill directory or `.farna-guidance/`. `check` reports it as drift; `generate` never deletes it. |
+| `W109_PROFILE_BY_CHOICE` | Profile mode was selected although the live persona declares no capability that requires it (an MCP server or a hook). Agent mode is the default. |
+| `W111_ASK_DOWNGRADED` | An `ask` permission was emitted as `deny`, because no target has a measured ask surface. |
+| `W112_PERMISSION_LOSSY` | On OpenCode `write` folds into `edit`; a write-derived `allow` that no edit declaration covers is widened, and the widening is named. A deny is never reported. |
+| `W113_ALLOW_LIST_NARROWS` | A permission resource opted into the Claude Code `tools` allow-list, which removes every tool the product does not model. Examples of the removed tools are named. |
+| `W114_RENDERER_INTEGRITY_UNVERIFIED` | No npm lock record at the install root supplied the renderer's tarball integrity. The pinned version is still enforced; this is a provenance gap, never a clean pass. |
+| `W115_CREDENTIAL_IN_URL` | An MCP `http` URL carries a credential-shaped query parameter (`token`, `api_key`, `apikey`, `access_token`, `secret`, `password`). The value is never echoed. |
+| `W116_SECRET_IN_ARGS` | An MCP `args` literal looks like a credential (`sk-`, `ghp_`, `glpat-`, `npm_`, `AKIA`, a JWT, or a long token-shaped string). The value is never echoed; put the credential in `env` or `headers`. |
+| `W117_PERSONA_MODE_IGNORED` | A persona declares `mode`, which Claude Code cannot carry. The persona and target are named and no `mode` key is written. |
+
 ## Known limits
 
 These are the deliberate limits of the current controls, stated rather than implied away.

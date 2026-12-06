@@ -85,10 +85,11 @@ describe('constants and package metadata', () => {
     expect(manifest.files).toContain('SECURITY.md');
   });
 
-  it('names every warning code in the README', async () => {
-    const readme = await readFile(new URL('../../README.md', import.meta.url), 'utf8');
+  it('names every warning code in the design reference', async () => {
+    // The warning catalogue moved from the README to the design reference.
+    const design = await readFile(new URL('../../docs/design.md', import.meta.url), 'utf8');
     for (const code of WARNING_CODES) {
-      expect(readme, `README does not document ${code}`).toContain(code);
+      expect(design, `design reference does not document ${code}`).toContain(code);
     }
   });
 
