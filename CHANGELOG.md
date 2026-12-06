@@ -8,6 +8,13 @@ release may contain a breaking change; every change of that kind is listed under
 
 ## [Unreleased]
 
+### Fixed
+
+- **Nested native `AGENTS.md` pinned to LF.** `init` now merges `**/AGENTS.md text eol=lf` into the
+  consumer's `.gitattributes` alongside the root `/AGENTS.md` line. A native guidance unit is a
+  per-directory `AGENTS.md` at an arbitrary depth, which the root pin did not cover, so a CRLF
+  checkout could change its bytes and make `check` report drift the source never declared.
+
 ## [0.5.0] - 2026-12-06
 
 ### Added

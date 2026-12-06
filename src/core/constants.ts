@@ -424,6 +424,11 @@ export const GITATTRIBUTES_LINES: readonly string[] = [
   `/${OPENCODE_PLUGINS_DIR}/** text eol=lf`,
   `/${OPENCODE_CONFIG_FILE} text eol=lf`,
   `/${GUIDANCE_ROOT_FILE} text eol=lf`,
+  // A native guidance unit is a per-directory `AGENTS.md` at an arbitrary depth,
+  // so the root line above cannot cover it. Pin every such file at any depth, or
+  // a CRLF checkout changes its bytes and `check` reports drift the source never
+  // declared.
+  `**/${GUIDANCE_ROOT_FILE} text eol=lf`,
   `/${GUIDANCE_OUTPUT_DIR}/** text eol=lf`,
   `/${LOCK_PATH} text eol=lf`,
 ];

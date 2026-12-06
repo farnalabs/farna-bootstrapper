@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { chmod, lstat, mkdir, readFile, rmdir, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -48,6 +49,10 @@ describe('init', () => {
       expect(attributes).toContain('/CLAUDE.md text eol=lf');
       expect(attributes).toContain('/.farna/** text eol=lf');
       expect(attributes).toContain('/.farna/lock.json text eol=lf');
+      // A native guidance unit is a per-directory `AGENTS.md` at an arbitrary
+      // depth, so the root pin alone cannot cover it.
+      expect(attributes).toContain('/AGENTS.md text eol=lf');
+      expect(attributes).toContain('**/AGENTS.md text eol=lf');
       // The rename moved a file this run created, never a link it followed.
       expect((await lstat(join(repo.root, '.gitignore'))).isSymbolicLink()).toBe(false);
       expect(result.nextStep).toContain('farna-bootstrapper generate');
@@ -276,7 +281,31 @@ describe('init', () => {
       expect(attributes).toContain('/.claude/settings.json text eol=lf');
       expect(attributes).toContain('/CLAUDE.md text eol=lf');
       expect(attributes).toContain('/.farna/lock.json text eol=lf');
+      expect(attributes).toContain('**/AGENTS.md text eol=lf');
       expect(result.updated).toContain('.gitattributes');
+    } finally {
+      await repo.cleanup();
+    }
+  });
+
+  it('pins a nested native AGENTS.md to LF, not only the root file', async () => {
+    const repo = await createEmptyTempDir();
+    try {
+      await runInit(repo.root);
+      // `git check-attr` resolves the written patterns the way a checkout will,
+      // so this proves a nested native file is covered rather than asserting a
+      // line exists. A CRLF checkout of such a file would then be normalised to
+      // LF instead of reporting false drift.
+      execFileSync('git', ['init', '-q'], { cwd: repo.root, stdio: 'ignore' });
+      const attributes = execFileSync(
+        'git',
+        ['check-attr', 'text', 'eol', '--', 'AGENTS.md', 'src/core/AGENTS.md', 'docs/AGENTS.md'],
+        { cwd: repo.root, encoding: 'utf8' },
+      );
+      for (const path of ['AGENTS.md', 'src/core/AGENTS.md', 'docs/AGENTS.md']) {
+        expect(attributes).toContain(`${path}: text: set`);
+        expect(attributes).toContain(`${path}: eol: lf`);
+      }
     } finally {
       await repo.cleanup();
     }
