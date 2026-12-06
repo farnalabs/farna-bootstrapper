@@ -106,6 +106,8 @@ describe('lockfile reading', () => {
       if (entry === undefined) {
         throw new Error('expected a claudecode target entry');
       }
+      // A version 1 document predates guidance and never carried the key.
+      delete entry['guidance'];
       const version1 = {
         schemaVersion: 1,
         product: version2['product'],
@@ -145,6 +147,8 @@ describe('lockfile reading', () => {
       if (entry === undefined) {
         throw new Error('expected a claudecode target entry');
       }
+      // A version 1 document predates guidance and never carried the key.
+      delete entry['guidance'];
       delete entry['mode'];
       delete entry['activePersona'];
       delete entry['notLive'];
@@ -200,6 +204,8 @@ describe('lockfile reading', () => {
       if (entry === undefined) {
         throw new Error('expected a claudecode target entry');
       }
+      // A version 1 document predates guidance and never carried the key.
+      delete entry['guidance'];
       const version1 = {
         schemaVersion: 1,
         product: version2['product'],
@@ -332,6 +338,8 @@ describe('lockfile reading', () => {
       if (entry === undefined) {
         throw new Error('expected a claudecode target entry');
       }
+      // A version 1 document predates guidance and never carried the key.
+      delete entry['guidance'];
       const version1 = {
         schemaVersion: 1,
         product: version2['product'],

@@ -1,0 +1,5 @@
+{
+  "kind": "permission",
+  "id": "builder-default",
+  "tools": { "read": "allow", "edit": "allow" }
+}

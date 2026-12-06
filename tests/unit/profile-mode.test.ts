@@ -718,7 +718,10 @@ describe('profile mode', () => {
     expect(isManagedOutputPath('.claude/agents/builder.md')).toBe(true);
     expect(isManagedOutputPath('.opencode')).toBe(false);
     expect(isManagedOutputPath('.opencode/')).toBe(false);
-    expect(isManagedOutputPath('AGENTS.md')).toBe(false);
+    // The guidance surface is target-independent output this build owns.
+    expect(isManagedOutputPath('AGENTS.md')).toBe(true);
+    expect(isManagedOutputPath('.farna-guidance')).toBe(false);
+    expect(isManagedOutputPath('.farna-guidance/backend.md')).toBe(true);
     expect(isManagedOutputPath('src/index.ts')).toBe(false);
   });
 
