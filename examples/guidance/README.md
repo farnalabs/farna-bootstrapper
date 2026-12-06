@@ -114,7 +114,7 @@ A scope glob matches any `/`-normalised suffix of the repository-relative path,
 case-insensitively. Every matching scope loads; no match loads none. A native unit
 is selected only when the path is also inside its directory, so `docs/guide.md`
 skips `source-rules` even though a `src/**`-like glob could match another suffix.
-The full protocol is in the root [README](../../README.md#guidance).
+The full protocol is in the root [design reference](../../docs/design.md#guidance).
 
 ## Inspect the plan without writing
 

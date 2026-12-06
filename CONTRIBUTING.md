@@ -108,8 +108,8 @@ procedure as one change.
 6. **Regenerate this repository's own managed output.** Run `generate`, then `check` and require it
    to be clean. `.claude/agents/maintainer.md` and `.farna/lock.json` are committed output, and a
    stale one fails CI.
-7. **Update every current-pin claim.** The README (the quickstart, [The renderer
-   boundary](README.md#the-renderer-boundary) and [Determinism](README.md#determinism)), this file,
+7. **Update every current-pin claim.** The README (the quickstart), [The renderer
+   boundary](docs/design.md#the-renderer-boundary) and [Determinism](docs/design.md#determinism), this file,
    the source comments that name the version, and a `CHANGELOG.md` entry that says which emitted
    artefacts changed. Then run the full gate list from [The gates](#the-gates).
 8. **Commit, and say which bytes moved.** The commit message and the pull request both name the
@@ -140,7 +140,7 @@ file; a change that silently invents product behaviour will be declined.
   never reach the published package. `scripts/assert-pack.mjs` fails the build if one does.
 - **No new subcommand without a design change.** The CLI surface is `init`, `doctor`, `report`,
   `generate` and `check`. `run`, `use`, `list`, `fetch` and the like are deliberately absent (see
-  the README's [What this slice does not do](README.md#what-this-slice-does-not-do)).
+  the design reference's [Out of scope](docs/design.md#out-of-scope)).
 - **At most one target per output-path family.** A run renders every configured target, so
   `claudecode` together with one OpenCode target renders both in one invocation; two targets that
   would own one location are refused (`F005_CONFLICT`, exit 2). A change that adds a new family, or
