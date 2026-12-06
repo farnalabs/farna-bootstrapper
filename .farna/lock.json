@@ -2,7 +2,7 @@
   "configDigest": "0d9bf023b5c62beae788d5120e762e83ce6fd2a1ca5c602378e31cbfdb5a6053",
   "product": {
     "name": "farna-bootstrapper",
-    "version": "0.3.0"
+    "version": "0.4.0"
   },
   "renderer": {
     "integrity": "sha512-HtQAl06SZJ9HUmlDfx6mR1K0444xxut77laUN8YD0BJMIkDI0CCzEV2fDQ/kkB68xnbOggSXDSBw05Pj4Oq2ow==",
