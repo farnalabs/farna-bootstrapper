@@ -941,6 +941,67 @@ function assertGuidanceSecretFree(id: string, path: string, body: string): void 
   }
 }
 
+/** Refuse an entry that is not one guidance Markdown file. */
+function assertGuidanceEntry(entry: Dirent, path: string): void {
+  if (!entry.isFile()) {
+    throw invalidConfig('unexpected entry in resources/guidance/', {
+      subject: path,
+      action: `a guidance unit is one ${GUIDANCE_FILE_EXT} file named after its id`,
+    });
+  }
+  if (!entry.name.endsWith(GUIDANCE_FILE_EXT)) {
+    throw invalidConfig('unexpected file in resources/guidance/', {
+      subject: path,
+      action: `guidance files use the ${GUIDANCE_FILE_EXT} extension`,
+    });
+  }
+}
+
+/** Parse one guidance file's text into a resolved source resource. */
+function parseGuidanceEntry(text: string, path: string, name: string): GuidanceResource {
+  const frontmatter = splitFrontmatter(text, path);
+  const raw = parseYamlStrict(frontmatter.text, { subject: `${path}:frontmatter` });
+  let parsed: GuidanceFrontmatter;
+  try {
+    parsed = guidanceFrontmatterSchema.parse(raw);
+  } catch (error) {
+    if (error instanceof ZodError) {
+      throw invalidConfig(describeZodError(error), {
+        subject: `${path}:frontmatter`,
+      });
+    }
+    throw error;
+  }
+  const stem = name.slice(0, -GUIDANCE_FILE_EXT.length);
+  if (parsed.id !== stem) {
+    throw invalidConfig(`id "${parsed.id}" does not match the file name "${stem}"`, {
+      subject: path,
+      action: 'rename the file or change the id',
+    });
+  }
+  if (frontmatter.body.trim() === '') {
+    throw invalidConfig('guidance body is empty', {
+      subject: path,
+      action: 'add the guidance text after the closing frontmatter delimiter',
+    });
+  }
+  const body = normaliseGuidanceBody(frontmatter.body);
+  assertGuidanceSecretFree(parsed.id, path, body);
+  return {
+    kind: 'guidance',
+    id: parsed.id,
+    displayName: parsed.displayName,
+    load: parsed.load,
+    emit: parsed.emit,
+    ...(parsed.directory === undefined ? {} : { directory: parsed.directory }),
+    scope: [...(parsed.scope ?? [])].sort(compareCodepoints),
+    safety: parsed.safety === true,
+    body,
+    path,
+    sha256: sha256Hex(body),
+  };
+}
+
 async function loadGuidance(repoRoot: string): Promise<GuidanceResource[]> {
   const dirRelative = relative(RESOURCES_DIR, GUIDANCE_DIR);
   const entries = await listEntries(
@@ -952,65 +1013,13 @@ async function loadGuidance(repoRoot: string): Promise<GuidanceResource[]> {
   for (const entry of entries) {
     const name = entry.name;
     const path = `${dirRelative}/${name}`;
-    if (!entry.isFile()) {
-      throw invalidConfig('unexpected entry in resources/guidance/', {
-        subject: path,
-        action: `a guidance unit is one ${GUIDANCE_FILE_EXT} file named after its id`,
-      });
-    }
-    if (!name.endsWith(GUIDANCE_FILE_EXT)) {
-      throw invalidConfig('unexpected file in resources/guidance/', {
-        subject: path,
-        action: `guidance files use the ${GUIDANCE_FILE_EXT} extension`,
-      });
-    }
+    assertGuidanceEntry(entry, path);
     const text = await readUtf8File(
       join(repoRoot, ROOT_DIR, RESOURCES_DIR, GUIDANCE_DIR, name),
       path,
       { action: 'make the guidance file readable and re-run generate' },
     );
-    const frontmatter = splitFrontmatter(text, path);
-    const raw = parseYamlStrict(frontmatter.text, { subject: `${path}:frontmatter` });
-    let parsed: GuidanceFrontmatter;
-    try {
-      parsed = guidanceFrontmatterSchema.parse(raw);
-    } catch (error) {
-      if (error instanceof ZodError) {
-        throw invalidConfig(describeZodError(error), {
-          subject: `${path}:frontmatter`,
-        });
-      }
-      throw error;
-    }
-    const stem = name.slice(0, -GUIDANCE_FILE_EXT.length);
-    if (parsed.id !== stem) {
-      throw invalidConfig(`id "${parsed.id}" does not match the file name "${stem}"`, {
-        subject: path,
-        action: 'rename the file or change the id',
-      });
-    }
-    if (frontmatter.body.trim() === '') {
-      throw invalidConfig('guidance body is empty', {
-        subject: path,
-        action: 'add the guidance text after the closing frontmatter delimiter',
-      });
-    }
-    const body = normaliseGuidanceBody(frontmatter.body);
-    assertGuidanceSecretFree(parsed.id, path, body);
-    const scope = [...(parsed.scope ?? [])].sort(compareCodepoints);
-    guidance.push({
-      kind: 'guidance',
-      id: parsed.id,
-      displayName: parsed.displayName,
-      load: parsed.load,
-      emit: parsed.emit,
-      ...(parsed.directory === undefined ? {} : { directory: parsed.directory }),
-      scope,
-      safety: parsed.safety === true,
-      body,
-      path,
-      sha256: sha256Hex(body),
-    });
+    guidance.push(parseGuidanceEntry(text, path, name));
   }
   const deduped = dedupeById('guidance', guidance);
   assertNoNativeDirectoryOverlap(deduped);

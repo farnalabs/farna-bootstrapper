@@ -71,6 +71,21 @@ async function twoUnitRefusal(
   throw new Error('expected the overlapping native directories to be refused');
 }
 
+/** Assert the overlap refusal for one directory pair and clean the repo up. */
+async function expectOverlapRefusal(
+  first: string,
+  second: string,
+  expectedMessage: string,
+): Promise<void> {
+  const { failure, repo } = await twoUnitRefusal(first, second);
+  try {
+    expect(failure.code).toBe('F001_INVALID_CONFIG');
+    expect(failure.message).toContain(expectedMessage);
+  } finally {
+    await repo.cleanup();
+  }
+}
+
 describe('native guidance directory validation', () => {
   it('refuses the repository root itself', async () => {
     const failure = await refusalFor('.');
@@ -95,32 +110,14 @@ describe('native guidance directory validation', () => {
   });
 
   it('refuses a directory nested under another native directory', async () => {
-    const { failure, repo } = await twoUnitRefusal('packages/api', 'packages/api/nested');
-    try {
-      expect(failure.code).toBe('F001_INVALID_CONFIG');
-      expect(failure.message).toContain('nested');
-    } finally {
-      await repo.cleanup();
-    }
+    await expectOverlapRefusal('packages/api', 'packages/api/nested', 'nested');
   });
 
   it('refuses a directory that contains another native directory', async () => {
-    const { failure, repo } = await twoUnitRefusal('packages', 'packages/api');
-    try {
-      expect(failure.code).toBe('F001_INVALID_CONFIG');
-      expect(failure.message).toContain('nested');
-    } finally {
-      await repo.cleanup();
-    }
+    await expectOverlapRefusal('packages', 'packages/api', 'nested');
   });
 
   it('refuses two native units that write the same file', async () => {
-    const { failure, repo } = await twoUnitRefusal('packages/api', 'packages/api');
-    try {
-      expect(failure.code).toBe('F001_INVALID_CONFIG');
-      expect(failure.message).toContain('same file');
-    } finally {
-      await repo.cleanup();
-    }
+    await expectOverlapRefusal('packages/api', 'packages/api', 'same file');
   });
 });

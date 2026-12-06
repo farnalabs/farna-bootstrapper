@@ -56,6 +56,21 @@ function driftPaths(result: Awaited<ReturnType<typeof runCheck>>): string[] {
   return allCheckDrift(result).map((item) => item.path);
 }
 
+/**
+ * A native repo plus a user-owned `notes/AGENTS.md` declared in config, with
+ * the lockfile regenerated so the new config digest is recorded.
+ */
+async function userOwnedRepo(): Promise<{ repo: TempRepo; notes: string }> {
+  const repo = await nativeRepo();
+  const notes = join(repo.root, 'notes/AGENTS.md');
+  await mkdir(join(repo.root, 'notes'), { recursive: true });
+  await writeFile(notes, 'review checklist\n', 'utf8');
+  const digest = sha256Hex(await readFile(notes));
+  await writeUserOwnedConfig(repo, 'notes/AGENTS.md', digest);
+  await runGenerate({ cwd: repo.root, dryRun: false }, new UpstreamRenderTarget());
+  return { repo, notes };
+}
+
 describe('the guidance inventory gate', () => {
   it('passes a freshly generated native tree', async () => {
     const repo = await nativeRepo();
@@ -97,14 +112,8 @@ describe('the guidance inventory gate', () => {
   });
 
   it('passes a user-owned AGENTS.md declared with a matching digest', async () => {
-    const repo = await nativeRepo();
+    const { repo } = await userOwnedRepo();
     try {
-      const notes = join(repo.root, 'notes/AGENTS.md');
-      await mkdir(join(repo.root, 'notes'), { recursive: true });
-      await writeFile(notes, 'review checklist\n', 'utf8');
-      const digest = sha256Hex(await readFile(notes));
-      await writeUserOwnedConfig(repo, 'notes/AGENTS.md', digest);
-      await runGenerate({ cwd: repo.root, dryRun: false }, new UpstreamRenderTarget());
       const result = await runCheck(repo.root, new UpstreamRenderTarget());
       expect(result.ok).toBe(true);
     } finally {
@@ -113,14 +122,8 @@ describe('the guidance inventory gate', () => {
   });
 
   it('fails a user-owned AGENTS.md whose digest does not match', async () => {
-    const repo = await nativeRepo();
+    const { repo, notes } = await userOwnedRepo();
     try {
-      const notes = join(repo.root, 'notes/AGENTS.md');
-      await mkdir(join(repo.root, 'notes'), { recursive: true });
-      await writeFile(notes, 'review checklist\n', 'utf8');
-      const digest = sha256Hex(await readFile(notes));
-      await writeUserOwnedConfig(repo, 'notes/AGENTS.md', digest);
-      await runGenerate({ cwd: repo.root, dryRun: false }, new UpstreamRenderTarget());
       await writeFile(notes, 'changed after the declaration\n', 'utf8');
       const result = await runCheck(repo.root, new UpstreamRenderTarget());
       expect(result.ok).toBe(false);

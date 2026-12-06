@@ -126,13 +126,19 @@ export type DoctorResult = {
   warnings: Warning[];
 };
 
+/** The emitted path for one unit: native directory, scoped file, or the root. */
+function guidanceOutputOf(unit: ResolvedGuidance): string {
+  if (unit.emit === 'native' && unit.directory !== undefined) {
+    return guidanceNativePath(unit.directory);
+  }
+  if (unit.load === 'scoped') {
+    return guidanceOutputPath(unit.id);
+  }
+  return GUIDANCE_ROOT_FILE;
+}
+
 function doctorGuidanceUnit(unit: ResolvedGuidance): DoctorGuidance {
-  const output =
-    unit.emit === 'native' && unit.directory !== undefined
-      ? guidanceNativePath(unit.directory)
-      : unit.load === 'scoped'
-        ? guidanceOutputPath(unit.id)
-        : GUIDANCE_ROOT_FILE;
+  const output = guidanceOutputOf(unit);
   return {
     id: unit.id,
     displayName: unit.displayName,

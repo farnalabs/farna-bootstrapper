@@ -36,7 +36,7 @@ export function guidanceDirectoryProblem(directory: string): string | undefined 
     return 'the repository root is not a valid native guidance directory; the root AGENTS.md is the always-on router';
   }
   const segments = directory.split('/');
-  if (segments.some((segment) => segment === '.')) {
+  if (segments.includes('.')) {
     return 'a native guidance directory cannot contain a "." segment';
   }
   if (segments[0] === GUIDANCE_OUTPUT_DIR) {
@@ -97,7 +97,7 @@ export function userOwnedPathProblem(path: string): string | undefined {
     return grammar;
   }
   const segments = path.split('/');
-  if (segments[segments.length - 1] !== 'AGENTS.md') {
+  if (segments.at(-1) !== 'AGENTS.md') {
     return 'a user-owned guidance file must be named "AGENTS.md"';
   }
   for (const segment of segments.slice(0, -1)) {

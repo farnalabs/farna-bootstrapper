@@ -111,72 +111,55 @@ export const skillFrontmatterSchema = z.strictObject({
  * the selector the router and `doctor --explain` use; the `directory` is where
  * the file is written.
  */
-export const guidanceFrontmatterSchema = z
-  .strictObject({
-    kind: z.literal('guidance'),
-    id: idSchema,
-    displayName: z.string().min(1).max(80),
-    load: z.enum(GUIDANCE_LOADS).default('always'),
-    emit: z.enum(GUIDANCE_EMITS).default('router'),
-    directory: z.string().min(1).max(GUIDANCE_DIRECTORY_MAX_LENGTH).optional(),
-    scope: z
-      .array(z.string().min(1).max(GUIDANCE_SCOPE_MAX_LENGTH))
-      .max(GUIDANCE_SCOPE_MAX_ENTRIES)
-      .optional(),
-    safety: z.boolean().optional(),
-  })
-  .superRefine((guidance, ctx) => {
-    if (guidance.load === 'scoped') {
-      if (guidance.scope === undefined || guidance.scope.length === 0) {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['scope'],
-          message: 'a scoped guidance unit declares at least one repo-relative glob',
-        });
-      }
-    } else if (guidance.scope !== undefined) {
+const guidanceShapeSchema = z.strictObject({
+  kind: z.literal('guidance'),
+  id: idSchema,
+  displayName: z.string().min(1).max(80),
+  load: z.enum(GUIDANCE_LOADS).default('always'),
+  emit: z.enum(GUIDANCE_EMITS).default('router'),
+  directory: z.string().min(1).max(GUIDANCE_DIRECTORY_MAX_LENGTH).optional(),
+  scope: z
+    .array(z.string().min(1).max(GUIDANCE_SCOPE_MAX_LENGTH))
+    .max(GUIDANCE_SCOPE_MAX_ENTRIES)
+    .optional(),
+  safety: z.boolean().optional(),
+});
+
+type GuidanceInput = z.infer<typeof guidanceShapeSchema>;
+
+/** A scoped unit names at least one valid glob; an always unit names none. */
+function validateGuidanceLoad(guidance: GuidanceInput, ctx: z.RefinementCtx): void {
+  if (guidance.load === 'scoped') {
+    if (guidance.scope === undefined || guidance.scope.length === 0) {
       ctx.addIssue({
         code: 'custom',
         path: ['scope'],
-        message: 'an always-on guidance unit cannot declare a scope',
+        message: 'a scoped guidance unit declares at least one repo-relative glob',
       });
     }
-    for (const [index, entry] of (guidance.scope ?? []).entries()) {
-      const problem = scopeEntryProblem(entry);
-      if (problem !== undefined) {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['scope', index],
-          message: problem,
-        });
-      }
+  } else if (guidance.scope !== undefined) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['scope'],
+      message: 'an always-on guidance unit cannot declare a scope',
+    });
+  }
+  for (const [index, entry] of (guidance.scope ?? []).entries()) {
+    const problem = scopeEntryProblem(entry);
+    if (problem !== undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['scope', index],
+        message: problem,
+      });
     }
-    if (guidance.emit === 'native') {
-      if (guidance.load !== 'scoped') {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['emit'],
-          message:
-            'a native guidance unit must be load: scoped; the always-on surface is the root AGENTS.md',
-        });
-      }
-      if (guidance.directory === undefined) {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['directory'],
-          message: 'a native guidance unit declares the repo-relative directory it writes into',
-        });
-      } else {
-        const problem = guidanceDirectoryProblem(guidance.directory);
-        if (problem !== undefined) {
-          ctx.addIssue({
-            code: 'custom',
-            path: ['directory'],
-            message: problem,
-          });
-        }
-      }
-    } else if (guidance.directory !== undefined) {
+  }
+}
+
+/** A native unit is scoped and names a valid, disjoint-capable directory. */
+function validateGuidanceEmit(guidance: GuidanceInput, ctx: z.RefinementCtx): void {
+  if (guidance.emit !== 'native') {
+    if (guidance.directory !== undefined) {
       ctx.addIssue({
         code: 'custom',
         path: ['directory'],
@@ -184,33 +167,77 @@ export const guidanceFrontmatterSchema = z
           'only a native guidance unit declares a directory; a router unit is emitted by the root file',
       });
     }
-    if (guidance.safety === true && guidance.load !== 'always') {
+    return;
+  }
+  if (guidance.load !== 'scoped') {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['emit'],
+      message:
+        'a native guidance unit must be load: scoped; the always-on surface is the root AGENTS.md',
+    });
+  }
+  if (guidance.directory === undefined) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['directory'],
+      message: 'a native guidance unit declares the repo-relative directory it writes into',
+    });
+    return;
+  }
+  const problem = guidanceDirectoryProblem(guidance.directory);
+  if (problem !== undefined) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['directory'],
+      message: problem,
+    });
+  }
+}
+
+/** The safety spine is always-on and router-emitted, never a native file. */
+function validateGuidanceSafety(guidance: GuidanceInput, ctx: z.RefinementCtx): void {
+  if (guidance.safety !== true) {
+    return;
+  }
+  if (guidance.load !== 'always') {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['safety'],
+      message: 'the safety spine must be always-on; a safety unit cannot be scoped',
+    });
+  }
+  if (guidance.emit === 'native') {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['safety'],
+      message:
+        'the safety spine must be router-emitted and always-on; a native per-directory file cannot be its sole carrier',
+    });
+  }
+}
+
+/** A scope entry is listed once, so the router and lockfile stay deterministic. */
+function validateGuidanceDuplicates(guidance: GuidanceInput, ctx: z.RefinementCtx): void {
+  const duplicate = new Set<string>();
+  for (const entry of guidance.scope ?? []) {
+    if (duplicate.has(entry)) {
       ctx.addIssue({
         code: 'custom',
-        path: ['safety'],
-        message: 'the safety spine must be always-on; a safety unit cannot be scoped',
+        path: ['scope'],
+        message: `duplicate scope entry "${entry}"`,
       });
     }
-    if (guidance.safety === true && guidance.emit === 'native') {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['safety'],
-        message:
-          'the safety spine must be router-emitted and always-on; a native per-directory file cannot be its sole carrier',
-      });
-    }
-    const duplicate = new Set<string>();
-    for (const entry of guidance.scope ?? []) {
-      if (duplicate.has(entry)) {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['scope'],
-          message: `duplicate scope entry "${entry}"`,
-        });
-      }
-      duplicate.add(entry);
-    }
-  });
+    duplicate.add(entry);
+  }
+}
+
+export const guidanceFrontmatterSchema = guidanceShapeSchema.superRefine((guidance, ctx) => {
+  validateGuidanceLoad(guidance, ctx);
+  validateGuidanceEmit(guidance, ctx);
+  validateGuidanceSafety(guidance, ctx);
+  validateGuidanceDuplicates(guidance, ctx);
+});
 
 /**
  * An environment-variable reference. The value is a variable name, never a
