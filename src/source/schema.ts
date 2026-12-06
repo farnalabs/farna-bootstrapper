@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import {
+  GUIDANCE_DIRECTORY_MAX_LENGTH,
+  GUIDANCE_EMITS,
   GUIDANCE_LOADS,
   GUIDANCE_SCOPE_MAX_ENTRIES,
   GUIDANCE_SCOPE_MAX_LENGTH,
@@ -7,6 +9,7 @@ import {
   ID_RE,
   PERSONA_MODES,
 } from '../core/constants.js';
+import { guidanceDirectoryProblem } from '../guidance/directory.js';
 import { scopeEntryProblem } from '../guidance/scope.js';
 import { PERMISSION_CATEGORIES, PERMISSION_KEYS } from '../permissions/permissions.js';
 
@@ -99,6 +102,14 @@ export const skillFrontmatterSchema = z.strictObject({
  * repo-relative glob and an `always` unit must not name one, so the two load
  * modes can never be spelled ambiguously. `safety: true` is the spine: a safety
  * unit is always-on and cannot be scoped away.
+ *
+ * `emit` defaults to `router`, the slice-one behaviour: a root `AGENTS.md`
+ * router instruction plus, for a scoped unit, `.farna-guidance/<id>.md`.
+ * `emit: native` writes the unit's body to `<directory>/AGENTS.md` instead. A
+ * native unit is necessarily `load: scoped` (the root file owns the always-on
+ * surface) and names exactly one repo-relative `directory`. The `scope` stays
+ * the selector the router and `doctor --explain` use; the `directory` is where
+ * the file is written.
  */
 export const guidanceFrontmatterSchema = z
   .strictObject({
@@ -106,6 +117,8 @@ export const guidanceFrontmatterSchema = z
     id: idSchema,
     displayName: z.string().min(1).max(80),
     load: z.enum(GUIDANCE_LOADS).default('always'),
+    emit: z.enum(GUIDANCE_EMITS).default('router'),
+    directory: z.string().min(1).max(GUIDANCE_DIRECTORY_MAX_LENGTH).optional(),
     scope: z
       .array(z.string().min(1).max(GUIDANCE_SCOPE_MAX_LENGTH))
       .max(GUIDANCE_SCOPE_MAX_ENTRIES)
@@ -138,11 +151,52 @@ export const guidanceFrontmatterSchema = z
         });
       }
     }
+    if (guidance.emit === 'native') {
+      if (guidance.load !== 'scoped') {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['emit'],
+          message:
+            'a native guidance unit must be load: scoped; the always-on surface is the root AGENTS.md',
+        });
+      }
+      if (guidance.directory === undefined) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['directory'],
+          message: 'a native guidance unit declares the repo-relative directory it writes into',
+        });
+      } else {
+        const problem = guidanceDirectoryProblem(guidance.directory);
+        if (problem !== undefined) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['directory'],
+            message: problem,
+          });
+        }
+      }
+    } else if (guidance.directory !== undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['directory'],
+        message:
+          'only a native guidance unit declares a directory; a router unit is emitted by the root file',
+      });
+    }
     if (guidance.safety === true && guidance.load !== 'always') {
       ctx.addIssue({
         code: 'custom',
         path: ['safety'],
         message: 'the safety spine must be always-on; a safety unit cannot be scoped',
+      });
+    }
+    if (guidance.safety === true && guidance.emit === 'native') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['safety'],
+        message:
+          'the safety spine must be router-emitted and always-on; a native per-directory file cannot be its sole carrier',
       });
     }
     const duplicate = new Set<string>();

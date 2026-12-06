@@ -89,8 +89,10 @@ export const MATRIX_CAPABILITIES: readonly Capability[] = [
   'command',
   'mcp',
   'hook',
+  'guidance',
 ];
 
+const GUIDANCE_TEST = 'tests/unit/guidance-native.test.ts';
 const CLAUDE_TEST = 'tests/golden/builder-python.test.ts';
 const CLAUDE_PROFILE_TEST = 'tests/golden/claudecode-profile.test.ts';
 const OPENCODE_TEST = 'tests/golden/opencode.test.ts';
@@ -135,6 +137,23 @@ function claudeNotCarried(kind: string): string {
 /** A capability Claude Code carries per agent and never at the workspace level. */
 function claudePerAgent(capability: string): string {
   return `Claude Code carries ${capability} per agent, so it is written in the agent file and not at the workspace level`;
+}
+
+/**
+ * Per-directory guidance is a workspace capability on every measured target.
+ * Agent mode refuses a guidance reference, and profile mode emits the files:
+ * the root router plus, for a native unit, `<directory>/AGENTS.md`. The
+ * compiler emits the files and the lockfile records them, but whether a harness
+ * loads them hierarchically is not measured in this slice, so the cell is
+ * `emulated` and never `native`. A harness presence probe is the next change.
+ */
+function guidanceCell(testId: string): CapabilityCell {
+  return cell('dropped', 'emulated', {
+    basis: 'emitted',
+    testId,
+    consequence:
+      'guidance is profile-only, so agent mode refuses a reference (F001); in profile mode the compiler emits per-directory AGENTS.md files and the root router, but hierarchical loading by the harness is not measured in this release, so native is not claimed until a harness presence probe exists',
+  });
 }
 
 function claudeWorkspaceOnly(kind: string): string {
@@ -231,6 +250,7 @@ function claudeCells(): Record<Capability, CapabilityCell> {
       testId: CLAUDE_PROFILE_TEST,
       consequence: claudeWorkspaceOnly('hook'),
     }),
+    guidance: guidanceCell(GUIDANCE_TEST),
   };
 }
 
@@ -259,6 +279,7 @@ function opencodeCells(
       testId: workspaceTestId,
       consequence: opencodeWorkspaceOnly('hook', target),
     }),
+    guidance: guidanceCell(GUIDANCE_TEST),
   };
 }
 

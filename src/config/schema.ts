@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { CONFIG_SCHEMA_VERSION, ID_RE, SUPPORTED_TARGETS } from '../core/constants.js';
+import { userOwnedPathProblem } from '../guidance/directory.js';
 
 /**
  * One configured target. `active` selects profile mode: exactly that persona is
@@ -10,6 +11,21 @@ import { CONFIG_SCHEMA_VERSION, ID_RE, SUPPORTED_TARGETS } from '../core/constan
  */
 const targetConfigSchema = z.strictObject({
   active: z.string().regex(ID_RE, 'a persona id uses lower-case kebab-case').optional(),
+});
+
+/**
+ * A user-owned `AGENTS.md` the compiler did not write. The inventory fails an
+ * unrecorded `AGENTS.md` unless the source declares it here with the exact
+ * digest, so a repository may keep its own review instructions without the
+ * guidance gate calling them drift.
+ */
+const userOwnedGuidanceSchema = z.strictObject({
+  path: z.string().min(1).max(512),
+  sha256: z.string().regex(/^[0-9a-f]{64}$/, 'must be a lower-case SHA-256 hex digest'),
+});
+
+const guidanceConfigSchema = z.strictObject({
+  userOwned: z.array(userOwnedGuidanceSchema).max(256).optional(),
 });
 
 export const configSchema = z
@@ -26,6 +42,7 @@ export const configSchema = z
         `this slice supports only: ${SUPPORTED_TARGETS.join(', ')}`,
       ),
     models: z.record(z.string(), z.record(z.string(), z.string().min(1))).optional(),
+    guidance: guidanceConfigSchema.optional(),
   })
   .superRefine((config, ctx) => {
     for (const modelClass of Object.keys(config.models ?? {})) {
@@ -47,6 +64,25 @@ export const configSchema = z
           });
         }
       }
+    }
+    const seenUserOwned = new Set<string>();
+    for (const [index, declaration] of (config.guidance?.userOwned ?? []).entries()) {
+      const problem = userOwnedPathProblem(declaration.path);
+      if (problem !== undefined) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['guidance', 'userOwned', index, 'path'],
+          message: problem,
+        });
+      }
+      if (seenUserOwned.has(declaration.path)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['guidance', 'userOwned', index, 'path'],
+          message: `duplicate user-owned path "${declaration.path}"`,
+        });
+      }
+      seenUserOwned.add(declaration.path);
     }
   });
 

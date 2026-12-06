@@ -159,6 +159,9 @@ export function formatCheck(result: CheckResult): string {
       );
     }
   }
+  if (result.profileTreeSha !== undefined) {
+    lines.push('', `profile_tree_sha: ${result.profileTreeSha}`);
+  }
   lines.push(...warningLines(result.warnings));
   lines.push('', result.ok ? 'check: clean' : 'check: drift');
   return `${lines.join('\n')}\n`;

@@ -30,7 +30,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 
-const MIN_TOTAL = 600;
+const MIN_TOTAL = 731;
 const MANIFEST_PATH = join('scripts', 'expected-test-files.json');
 
 const REAL_RENDERER_SUITES = [

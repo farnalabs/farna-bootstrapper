@@ -27,11 +27,11 @@ persona).
 
 ## Measured targets
 
-| Target | Status | Reach | rule | model | permission | skill | command | mcp | hook | Evidence |
-|---|---|---|---|---|---|---|---|---|---|---|
-| `claudecode` | promised | subagent | [x] / [x] | [x] / [ ] | [x] / [ ] | [ ] / [ ] | [ ] / [ ] | [ ] / [x] | [ ] / [x] | `tests/golden/builder-python.test.ts`, `tests/golden/claudecode-profile.test.ts`, `tests/unit/loader.test.ts` |
-| `opencode` | promised | primary | [x] / [x] | [x] / [x] | [x] / [x] | [ ] / [x] | [ ] / [x] | [ ] / [x] | [ ] / [x] | `tests/golden/opencode.test.ts`, `tests/unit/profile-mode.test.ts` |
-| `opencodev1` | promised | primary | [x] / [x] | [x] / [x] | [x] / [x] | [ ] / [x] | [ ] / [x] | [ ] / [x] | [ ] / [x] | `tests/golden/opencode-v1.test.ts`, `tests/unit/opencode-v1-target.test.ts` |
+| Target | Status | Reach | rule | model | permission | skill | command | mcp | hook | guidance | Evidence |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `claudecode` | promised | subagent | [x] / [x] | [x] / [ ] | [x] / [ ] | [ ] / [ ] | [ ] / [ ] | [ ] / [x] | [ ] / [x] | [ ] / [~] | `tests/golden/builder-python.test.ts`, `tests/golden/claudecode-profile.test.ts`, `tests/unit/guidance-native.test.ts`, `tests/unit/loader.test.ts` |
+| `opencode` | promised | primary | [x] / [x] | [x] / [x] | [x] / [x] | [ ] / [x] | [ ] / [x] | [ ] / [x] | [ ] / [x] | [ ] / [~] | `tests/golden/opencode.test.ts`, `tests/unit/guidance-native.test.ts`, `tests/unit/profile-mode.test.ts` |
+| `opencodev1` | promised | primary | [x] / [x] | [x] / [x] | [x] / [x] | [ ] / [x] | [ ] / [x] | [ ] / [x] | [ ] / [x] | [ ] / [~] | `tests/golden/opencode-v1.test.ts`, `tests/unit/guidance-native.test.ts`, `tests/unit/opencode-v1-target.test.ts` |
 
 Each capability cell reads `agent / workspace`: whether the capability can land in one persona's
 artefact, and whether it can land at the workspace level where every persona sees it.
@@ -47,6 +47,7 @@ artefact, and whether it can land at the workspace level where every persona see
 | `command` | [ ] dropped | [ ] dropped | probe | `tests/unit/loader.test.ts` | claudecode does not carry commands; a persona that references one is refused with F001 in every mode, because it is a whole tree and carrying it is a later slice |
 | `mcp` | [ ] dropped | [x] native | emitted | `tests/golden/claudecode-profile.test.ts` | claudecode configures MCP servers at the workspace level in .mcp.json, not per agent, so an agent mode persona loses its server; profile mode carries it |
 | `hook` | [ ] dropped | [x] native | emitted | `tests/golden/claudecode-profile.test.ts` | claudecode carries hooks at the workspace level in .claude/settings.json, so an agent mode persona loses its hook (W101, high); profile mode carries every phase except a matcher on stop |
+| `guidance` | [ ] dropped | [~] emulated | emitted | `tests/unit/guidance-native.test.ts` | guidance is profile-only, so agent mode refuses a reference (F001); in profile mode the compiler emits per-directory AGENTS.md files and the root router, but hierarchical loading by the harness is not measured in this release, so native is not claimed until a harness presence probe exists |
 
 ### `opencode`
 
@@ -59,6 +60,7 @@ artefact, and whether it can land at the workspace level where every persona see
 | `command` | [ ] dropped | [x] native | emitted | `tests/unit/profile-mode.test.ts` | commands are workspace level only on opencode, so an agent mode persona loses its command set; profile mode carries it |
 | `mcp` | [ ] dropped | [x] native | emitted | `tests/unit/profile-mode.test.ts` | opencode configures MCP servers at the workspace level, not per agent, so an agent mode persona loses its server; profile mode carries it |
 | `hook` | [ ] dropped | [x] native | emitted | `tests/unit/profile-mode.test.ts` | opencode carries hooks at the workspace level only, as a generated plugin, so an agent mode persona loses its hook (W101, high); profile mode carries representable events only |
+| `guidance` | [ ] dropped | [~] emulated | emitted | `tests/unit/guidance-native.test.ts` | guidance is profile-only, so agent mode refuses a reference (F001); in profile mode the compiler emits per-directory AGENTS.md files and the root router, but hierarchical loading by the harness is not measured in this release, so native is not claimed until a harness presence probe exists |
 
 ### `opencodev1`
 
@@ -71,6 +73,7 @@ artefact, and whether it can land at the workspace level where every persona see
 | `command` | [ ] dropped | [x] native | emitted | `tests/unit/opencode-v1-target.test.ts` | commands are workspace level only on opencodev1, so an agent mode persona loses its command set; profile mode carries it |
 | `mcp` | [ ] dropped | [x] native | emitted | `tests/unit/opencode-v1-target.test.ts` | opencodev1 configures MCP servers at the workspace level, not per agent, so an agent mode persona loses its server; profile mode carries it |
 | `hook` | [ ] dropped | [x] native | emitted | `tests/unit/opencode-v1-target.test.ts` | opencodev1 carries hooks at the workspace level only, as a generated plugin, so an agent mode persona loses its hook (W101, high); profile mode carries representable events only |
+| `guidance` | [ ] dropped | [~] emulated | emitted | `tests/unit/guidance-native.test.ts` | guidance is profile-only, so agent mode refuses a reference (F001); in profile mode the compiler emits per-directory AGENTS.md files and the root router, but hierarchical loading by the harness is not measured in this release, so native is not claimed until a harness presence probe exists |
 
 ## Permission keys
 

@@ -5,7 +5,9 @@ import { type ZodError, z } from 'zod';
 import type { ResolvedSource } from '../compose/resolve.js';
 import {
   type Capability,
+  GUIDANCE_EMITS,
   GUIDANCE_LOADS,
+  guidanceNativePath,
   guidanceOutputPath,
   ID_MAX_LENGTH,
   ID_RE,
@@ -96,6 +98,13 @@ export type LockResource = {
 export type LockGuidance = {
   id: string;
   load: 'always' | 'scoped';
+  /**
+   * `router` (the slice-one behaviour) or `native`. Absent in a lockfile
+   * written before per-directory guidance existed and normalised to `router`.
+   */
+  emit?: 'router' | 'native' | undefined;
+  /** The directory a native unit writes into; absent for a router unit. */
+  directory?: string | undefined;
   scope: string[];
   safety: boolean;
   fromPersona: string;
@@ -207,7 +216,9 @@ const lockWarningSchema = z.strictObject({
   severity: z.enum(['error', 'high', 'medium', 'low', 'info']),
   persona: z.string().min(1),
   target: z.string().min(1),
-  capability: z.enum(['rule', 'mcp', 'skill', 'command', 'permission', 'hook', 'model']).optional(),
+  capability: z
+    .enum(['rule', 'mcp', 'skill', 'command', 'permission', 'hook', 'model', 'guidance'])
+    .optional(),
   message: z.string().min(1),
 });
 
@@ -241,6 +252,10 @@ const lockGuidanceSchema = z
   .strictObject({
     id: z.string().min(1),
     load: z.enum(GUIDANCE_LOADS),
+    // Optional so a version 2 document written before native guidance existed
+    // still reads; absent means the slice-one `router` shape.
+    emit: z.enum(GUIDANCE_EMITS).optional(),
+    directory: managedPathSchema.optional(),
     scope: z.array(z.string().min(1)),
     safety: z.boolean(),
     fromPersona: z.string().min(1),
@@ -248,6 +263,21 @@ const lockGuidanceSchema = z
     path: managedPathSchema.optional(),
   })
   .superRefine((guidance, ctx) => {
+    if (guidance.emit === 'native') {
+      if (guidance.directory === undefined) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['directory'],
+          message: 'a native guidance record names its directory',
+        });
+      }
+    } else if (guidance.directory !== undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['directory'],
+        message: 'only a native guidance record names a directory',
+      });
+    }
     if (guidance.load === 'scoped') {
       if (guidance.scope.length === 0) {
         ctx.addIssue({
@@ -471,11 +501,23 @@ function lockGuidanceOf(source: ResolvedSource): LockGuidance[] {
     .map((unit) => ({
       id: unit.id,
       load: unit.load,
+      // `router` is the default, so it is omitted: a router-only lockfile keeps
+      // the exact bytes it produced before native guidance existed. Only a
+      // native record needs the extra fields.
+      ...(unit.emit === 'native' ? { emit: unit.emit } : {}),
+      ...(unit.directory === undefined ? {} : { directory: unit.directory }),
       scope: [...unit.scope].sort(compareCodepoints),
       safety: unit.safety,
       fromPersona: unit.fromPersona,
       digest: unit.digest,
-      ...(unit.load === 'scoped' ? { path: guidanceOutputPath(unit.id) } : {}),
+      ...(unit.load === 'scoped'
+        ? {
+            path:
+              unit.emit === 'native'
+                ? guidanceNativePath(unit.directory as string)
+                : guidanceOutputPath(unit.id),
+          }
+        : {}),
     }))
     .sort((a, b) => compareCodepoints(a.id, b.id));
 }

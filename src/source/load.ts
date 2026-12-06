@@ -8,6 +8,7 @@ import {
   COMMANDS_DIR,
   GUIDANCE_DIR,
   GUIDANCE_FILE_EXT,
+  type GuidanceEmit,
   type GuidanceLoad,
   HOOKS_DIR,
   isOsMetadataName,
@@ -28,6 +29,7 @@ import { conflict, invalidConfig, pathUnsafe, secretLiteral } from '../core/erro
 import { readUtf8File } from '../core/fs.js';
 import { canonicalJson, compareCodepoints, parseJsonc, sha256Hex } from '../core/json.js';
 import { assertRealDirectory } from '../core/paths.js';
+import { nativeDirectoryConflict } from '../guidance/directory.js';
 import { permissionResourceDigest } from '../permissions/permissions.js';
 import { splitFrontmatter } from './frontmatter.js';
 import {
@@ -108,6 +110,10 @@ export type GuidanceResource = {
   id: string;
   displayName: string;
   load: GuidanceLoad;
+  /** `router` (the default) or `native` (write `<directory>/AGENTS.md`). */
+  emit: GuidanceEmit;
+  /** The repo-relative directory a native unit writes into; absent for router. */
+  directory?: string | undefined;
   /** Empty for an always-on unit; at least one entry for a scoped unit. */
   scope: string[];
   /** The non-scopable safety spine. Always `load: always` and no scope. */
@@ -997,6 +1003,8 @@ async function loadGuidance(repoRoot: string): Promise<GuidanceResource[]> {
       id: parsed.id,
       displayName: parsed.displayName,
       load: parsed.load,
+      emit: parsed.emit,
+      ...(parsed.directory === undefined ? {} : { directory: parsed.directory }),
       scope,
       safety: parsed.safety === true,
       body,
@@ -1004,7 +1012,32 @@ async function loadGuidance(repoRoot: string): Promise<GuidanceResource[]> {
       sha256: sha256Hex(body),
     });
   }
-  return dedupeById('guidance', guidance);
+  const deduped = dedupeById('guidance', guidance);
+  assertNoNativeDirectoryOverlap(deduped);
+  return deduped;
+}
+
+/**
+ * Two native units must not write one file, and one native directory must not
+ * sit on another's ancestor chain. The check lives at the loader because it is
+ * the one place every unit in the source is present; the resolver repeats it so
+ * a hand-built source cannot bypass it.
+ */
+function assertNoNativeDirectoryOverlap(guidance: readonly GuidanceResource[]): void {
+  const native = guidance.filter((unit) => unit.emit === 'native' && unit.directory !== undefined);
+  if (native.length < 2) {
+    return;
+  }
+  const conflictMessage = nativeDirectoryConflict(native.map((unit) => unit.directory as string));
+  if (conflictMessage === undefined) {
+    return;
+  }
+  const subjects = native.map((unit) => unit.path).join(', ');
+  throw invalidConfig(`native guidance directories overlap: ${conflictMessage}`, {
+    subject: subjects,
+    action:
+      'give each native unit a directory that is disjoint from every other native directory; nested per-directory guidance is refused in this slice',
+  });
 }
 
 /** Enumerate and parse the whole source tree. A file that is present but unparsed is an error. */

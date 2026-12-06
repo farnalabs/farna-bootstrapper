@@ -11,6 +11,7 @@ import {
   CONFIG_PATH,
   GUIDANCE_ALWAYS_MAX_BYTES,
   GUIDANCE_ROOT_FILE,
+  guidanceNativePath,
   guidanceOutputPath,
   type PersonaMode,
   type RenderMode,
@@ -50,12 +51,15 @@ export type DoctorGuidance = {
   id: string;
   displayName: string;
   load: 'always' | 'scoped';
+  emit: 'router' | 'native';
+  /** The directory a native unit writes into; absent for a router unit. */
+  directory?: string | undefined;
   scope: string[];
   safety: boolean;
   fromPersona: string;
   /** The source path under `.farna/resources/guidance/`. */
   path: string;
-  /** The emitted path: the root file for an always-on unit, the scoped file otherwise. */
+  /** The emitted path: the root file, the scoped file, or the native file. */
   output: string;
   digest: string;
 };
@@ -64,6 +68,8 @@ export type DoctorGuidance = {
 export type DoctorExplainUnit = DoctorGuidance & {
   selected: boolean;
   scopes: ScopeMatch[];
+  /** For a native unit, whether the explained path is inside its directory. */
+  directoryMatch?: boolean;
 };
 
 export type DoctorExplainTarget = {
@@ -121,15 +127,23 @@ export type DoctorResult = {
 };
 
 function doctorGuidanceUnit(unit: ResolvedGuidance): DoctorGuidance {
+  const output =
+    unit.emit === 'native' && unit.directory !== undefined
+      ? guidanceNativePath(unit.directory)
+      : unit.load === 'scoped'
+        ? guidanceOutputPath(unit.id)
+        : GUIDANCE_ROOT_FILE;
   return {
     id: unit.id,
     displayName: unit.displayName,
     load: unit.load,
+    emit: unit.emit,
+    ...(unit.directory === undefined ? {} : { directory: unit.directory }),
     scope: unit.scope,
     safety: unit.safety,
     fromPersona: unit.fromPersona,
     path: unit.path,
-    output: unit.load === 'scoped' ? guidanceOutputPath(unit.id) : GUIDANCE_ROOT_FILE,
+    output,
     digest: unit.digest,
   };
 }
@@ -158,9 +172,10 @@ function doctorPersona(persona: ResolvedPersona): DoctorPersona {
   };
 }
 
-function guidanceChecks(source: ResolvedSource): DoctorCheck[] {
+function guidanceChecks(source: ResolvedSource, config: Config): DoctorCheck[] {
   const always = source.guidance.filter((unit) => unit.load === 'always');
   const scoped = source.guidance.filter((unit) => unit.load === 'scoped');
+  const native = scoped.filter((unit) => unit.emit === 'native');
   const globs = scoped.flatMap((unit) => unit.scope);
   for (const unit of source.guidance) {
     for (const entry of unit.scope) {
@@ -173,26 +188,44 @@ function guidanceChecks(source: ResolvedSource): DoctorCheck[] {
         });
       }
     }
-    if (unit.safety && (unit.load !== 'always' || unit.scope.length > 0)) {
-      throw invalidConfig('the safety spine must be always-on and unscoped', {
+    if (
+      unit.safety &&
+      (unit.load !== 'always' || unit.emit !== 'router' || unit.scope.length > 0)
+    ) {
+      throw invalidConfig('the safety spine must be always-on and router-emitted', {
         subject: unit.path,
-        action: 'set load: always and remove scope from a safety unit',
+        action:
+          'set load: always and emit: router and remove scope from a safety unit; a native file cannot be its sole carrier',
       });
     }
   }
+  // Directory grammar and nesting are validated by the loader; doctor states the
+  // count so the check is visible in the report.
+  const directories = native
+    .map((unit) => unit.directory)
+    .filter((directory): directory is string => directory !== undefined);
   // The ceiling is enforced here and in emission, so doctor reports the same
   // refusal generate would produce.
   assertGuidanceCeiling(source);
   const bytes = Buffer.byteLength(renderGuidanceRoot(source), 'utf8');
   const safety = always.filter((unit) => unit.safety);
+  const userOwned = config.guidance?.userOwned ?? [];
   return [
     {
       name: 'guidance units',
-      detail: `${source.guidance.length} resolved (${always.length} always, ${scoped.length} scoped)`,
+      detail: `${source.guidance.length} resolved (${always.length} always, ${scoped.length} scoped, ${native.length} native)`,
     },
     {
       name: 'guidance scope grammar',
       detail: `${globs.length} repo-relative glob(s), root-confined`,
+    },
+    {
+      name: 'guidance native directories',
+      detail: `${directories.length} disjoint repo-relative director${directories.length === 1 ? 'y' : 'ies'}`,
+    },
+    {
+      name: 'guidance user-owned files',
+      detail: `${userOwned.length} declared AGENTS.md file(s)`,
     },
     {
       name: 'guidance safety spine',
@@ -290,7 +323,7 @@ function doctorTarget(
           name: 'secret references',
           detail: 'MCP credential fields are fromEnv or header references only',
         },
-        ...(tree.guidance.length > 0 ? guidanceChecks(source) : []),
+        ...(tree.guidance.length > 0 ? guidanceChecks(source, config) : []),
       ],
       personas,
       guidance: doctorGuidance(source),
@@ -382,6 +415,9 @@ export async function runDoctor(
           ...doctorGuidanceUnit(selector.unit),
           selected: selector.selected,
           scopes: selector.scopes,
+          ...(selector.directoryMatch === undefined
+            ? {}
+            : { directoryMatch: selector.directoryMatch }),
         })),
       })),
     };

@@ -105,23 +105,42 @@ export const AGENT_FILE_EXT = '.md';
 export const GUIDANCE_FILE_EXT = '.md';
 
 /**
- * The generated guidance surface. Guidance is workspace/profile-only, so its
- * outputs sit beside the harness files but never inside the set a harness
- * auto-loads: the root file is the one instruction document a profile owns, and
- * every scoped unit is emitted under a dedicated directory whose file names are
- * its ids, never `AGENTS.md` or `CLAUDE.md`.
+ * The generated guidance surface. Guidance is workspace/profile-only. The root
+ * file is the one always-on instruction document a profile owns; a router-emitted
+ * scoped unit is written under a dedicated directory whose file names are its
+ * ids; and a native unit is written as the per-directory `AGENTS.md` of the
+ * directory it selects.
  */
 export const GUIDANCE_ROOT_FILE = 'AGENTS.md';
 export const GUIDANCE_OUTPUT_DIR = '.farna-guidance';
 
-/** The emitted path of one scoped guidance unit. */
+/** The emitted path of one router-emitted scoped guidance unit. */
 export function guidanceOutputPath(id: string): string {
   return `${GUIDANCE_OUTPUT_DIR}/${id}${GUIDANCE_FILE_EXT}`;
 }
 
+/** The emitted path of one native guidance unit. */
+export function guidanceNativePath(directory: string): string {
+  return `${directory}/${GUIDANCE_ROOT_FILE}`;
+}
+
+/** The closed `emit` vocabulary for a guidance unit. */
+export const GUIDANCE_EMITS = ['router', 'native'] as const;
+export type GuidanceEmit = (typeof GUIDANCE_EMITS)[number];
+
 /** The closed `load` vocabulary for a guidance unit. */
 export const GUIDANCE_LOADS = ['always', 'scoped'] as const;
 export type GuidanceLoad = (typeof GUIDANCE_LOADS)[number];
+
+/** The bounded length of a native guidance directory. */
+export const GUIDANCE_DIRECTORY_MAX_LENGTH = 512;
+
+/**
+ * Directories the guidance inventory never descends into. A native guidance
+ * unit cannot be placed under either, because the inventory could not see the
+ * file it wrote and would silently skip its check.
+ */
+export const GUIDANCE_INVENTORY_EXCLUDED_DIRS = ['.git', 'node_modules'] as const;
 
 /**
  * The hard ceiling for the always-on guidance surface, in bytes. The always-on
@@ -451,12 +470,21 @@ export const STAGING_MAX_AGE_MS = 60 * 60 * 1000;
 export const ID_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const ID_MAX_LENGTH = 64;
 
-export type Capability = 'rule' | 'mcp' | 'skill' | 'command' | 'permission' | 'hook' | 'model';
+export type Capability =
+  | 'rule'
+  | 'mcp'
+  | 'skill'
+  | 'command'
+  | 'permission'
+  | 'hook'
+  | 'model'
+  | 'guidance';
 
 /**
  * Every resource kind a persona reference may name. `guidance` is a workspace
- * kind carried only by profile mode, so it is part of the resource-reference
- * vocabulary but not of the measured capability matrix.
+ * kind carried only by profile mode. It is also a measured capability: the
+ * `report` matrix records whether a target can carry a per-directory native
+ * `AGENTS.md` and whether a harness has been proven to load it hierarchically.
  */
 export type ResourceKind = Capability | 'guidance';
 
