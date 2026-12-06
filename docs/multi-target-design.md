@@ -9,6 +9,10 @@ because [CONTRIBUTING.md](../CONTRIBUTING.md) makes the proposal a precondition 
 > **Exactly one target per run.** A change that renders several targets in one invocation needs a
 > per-target lockfile and mode plan; propose it as a design change first.
 
+> **Update (guidance).** `AGENTS.md` is now a managed whole file in profile mode, emitted by the
+> guidance feature (see the README's Guidance section). The out-of-scope list below records the
+> state at the commit this note was written against; it is not a statement about the current code.
+
 ### The problem
 
 The tool compiles one source tree into the configuration one coding harness reads. Today that is one
@@ -42,7 +46,8 @@ This proposal does not add any of the following, and the slices in section 8 do 
   other harness is added);
 - `patch` and `replaceWith` on a resource reference;
 - region ownership of shared instruction files (`AGENTS.md`, `CLAUDE.md`), which the whole-file
-  ownership model does not have;
+  ownership model did not have at the time of this note; `CLAUDE.md` later gained a region and
+  `AGENTS.md` later became a whole-file guidance output (see the README);
 - model resources (a model stays the persona's `model` class);
 - workspace resource kinds (`mcp`, `skill`, `command`, `hook`) in agent mode, which remain a refusal
   on OpenCode and are still not carried by `claudecode`.

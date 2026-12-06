@@ -1,0 +1,10 @@
+kind: persona
+id: builder
+displayName: Builder
+purpose: Writes the change, runs the tests, and follows the repository guidance.
+resources:
+  - guidance/safety-spine
+  - guidance/house-rules
+  - guidance/backend-rules
+  - permission/builder-default
+  - command/run-tests

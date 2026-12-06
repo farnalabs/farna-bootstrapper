@@ -19,11 +19,13 @@ release may contain a breaking change; every change of that kind is listed under
   mode exactly like `mcp` and `hook`; it is a workspace/profile-only surface.
 - **Generated guidance files.** In profile mode the build writes the root `AGENTS.md` whole file with
   the always-on units and a deterministic router of the scoped set, plus one file per scoped unit
-  under `.farna-guidance/<id>.md`, outside the harness auto-load set. Scoped selection uses the
-  workspace Context Router rules verbatim: repo-relative globs, any `/-normalised` suffix,
-  case-insensitive, every match loads. `.farna/lock.json` records each file as a whole-file entry and
-  records the resolved guidance metadata (`id`, `load`, `scope`, `safety`, winning persona, digest).
-  No `guidance/manifest.json` is written.
+  under `.farna-guidance/<id>.md`, outside the harness auto-load set. The root `AGENTS.md` is a
+  whole-file lockfile record and must stay within a hard **20 KiB (20,480-byte)** always-on ceiling;
+  `generate`, `check` and `doctor` refuse a larger surface. Scoped selection uses the workspace
+  Context Router rules verbatim: repo-relative globs, any `/-normalised` suffix, case-insensitive,
+  every match loads. `.farna/lock.json` records each file as a whole-file entry and records the
+  resolved guidance metadata (`id`, `load`, `scope`, `safety`, winning persona, digest). No
+  `guidance/manifest.json` is written.
 - **`check` and `doctor` cover guidance.** `check` compares the expected guidance set byte for byte,
   reports a missing or extra file as drift, and reports a scope change even when the rendered bytes
   are identical. `doctor` validates the scope grammar and root confinement, orphan guidance, load /
@@ -68,13 +70,6 @@ release may contain a breaking change; every change of that kind is listed under
   in the window covered by the critical command-injection advisories (GHSA-ghv9-86vm-4v8m,
   GHSA-m6qr-m48x-3xhh and GHSA-w3gc-668g-rf8f). No manifest range changed; the lockfile now records
   the patched version.
-
-
-### Removed
-
-- **`W118_PERSONA_FLAG_NOT_APPLIED` was removed.** It could never be emitted, because every supported
-  target supports profile mode, and no released lockfile can contain it: it was published as dormant
-  in 0.3.0 and is invocation-level, never written to the lockfile.
 
 ## [0.3.0] - 2026-11-25
 

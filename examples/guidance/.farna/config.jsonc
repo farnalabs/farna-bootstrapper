@@ -1,0 +1,11 @@
+{
+  // Guidance is profile-only and a root AGENTS.md has one owning profile, so
+  // this example configures exactly one target and one live persona. The
+  // guidance resource forces profile mode; `builder` owns the workspace.
+  "schemaVersion": 1,
+  "targets": {
+    "opencode": {
+      "active": "builder"
+    }
+  }
+}
