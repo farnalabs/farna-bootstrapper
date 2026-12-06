@@ -58,8 +58,8 @@ It is a compiler in the useful sense, not a loader:
 
 ## Status
 
-The latest published release is 0.4.0 (2026-12-06). This document describes the current code on
-`main`; changes after 0.4.0 are listed in [CHANGELOG.md](CHANGELOG.md). It implements five commands
+The latest published release is 0.5.0 (2026-12-06). This document describes the current code on
+`main`; changes after 0.5.0 are listed in [CHANGELOG.md](CHANGELOG.md). It implements five commands
 (`init`, `doctor`, `report`, `generate` and `check`), three targets
 (`claudecode`, `opencode` for OpenCode 2.x and `opencodev1` for OpenCode 1.x), agent mode plus
 profile mode on all three targets, seven resource kinds (`rule`, `permission`, `mcp`, `skill`,
