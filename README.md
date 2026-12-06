@@ -12,8 +12,9 @@ and their resources once, under `.farna/`, and it renders the files a harness re
 
 - **`generate`** renders every live persona for every configured target, verifies the bytes
   the renderer produced, and only then writes them. In profile mode it also writes the guidance
-  surface: the root `AGENTS.md` and one `.farna-guidance/<id>.md` per scoped unit. It also writes
-  `.farna/lock.json`, which records what it owns.
+  surface: the root `AGENTS.md`, one `.farna-guidance/<id>.md` per router-emitted scoped unit, and
+  one `<directory>/AGENTS.md` per native per-directory unit. It also writes `.farna/lock.json`,
+  which records what it owns.
 - **`check`** renders the same source into a temporary directory and compares it with the
   repository. Exit `0` when identical, `1` when anything drifted. It never writes.
 - **`init`** creates the source root and the ignore/attribute lines generated output needs.
@@ -106,7 +107,8 @@ stale render, or a source change that was never regenerated exits `1` and names 
    command and hook output under `.opencode/`; Claude Code in profile mode gets the live persona's
    agent file, `.mcp.json`, `.claude/settings.json` and its instruction text in a region of
    `CLAUDE.md`. A profile source that declares guidance also writes the root `AGENTS.md` (the
-   always-on units plus the scoped router) and one `.farna-guidance/<id>.md` per scoped unit.
+   always-on units plus the router), one `.farna-guidance/<id>.md` per router-emitted scoped unit,
+   and one `<directory>/AGENTS.md` per native per-directory unit.
 3. `farna-bootstrapper check` renders the same input into a temporary directory and compares it
    with the repository, including the guidance tree. Exit `0` when identical, `1` when anything
    drifted.
@@ -553,8 +555,9 @@ opencode or opencodev1, profile mode (active: <id>):
                                       (skills, commands and hooks are under .opencode/, not the root)
 
 guidance, profile mode (any target; `generate`/`check` require exactly one configured target):
-  AGENTS.md                         the always-on units and the scoped router (whole file)
-  .farna-guidance/<id>.md           one whole file per scoped unit, outside the harness auto-load set
+  AGENTS.md                         the always-on units and the router (whole file)
+  .farna-guidance/<id>.md           one whole file per router-emitted scoped unit, outside the harness auto-load set
+  <directory>/AGENTS.md             one whole file per native per-directory unit (whole file)
 
 all targets:
   .farna/lock.json                  the manifest and the source-derived warnings
@@ -604,11 +607,18 @@ The lockfile is the proof of what this tool wrote, and there are three ownership
   lines and records the digest and size of that body plus the `regionId` it owns. `CLAUDE.md` owns
   the `claude-instructions` region.
 
-The guidance surface uses the whole-file shape: the root `AGENTS.md` and every
-`.farna-guidance/<id>.md` are whole-file entries. The root file holds the always-on units and the
-router; each scoped file holds one unit's body. There is no region and no `guidance/manifest.json`.
-`check` compares them byte for byte; an extra file in `.farna-guidance/` is
-`W107_OUTSIDE_OWNERSHIP` drift and is never deleted.
+The guidance surface uses the whole-file shape: the root `AGENTS.md`, every
+`.farna-guidance/<id>.md`, and every native `<directory>/AGENTS.md` are whole-file entries. The
+root file holds the always-on units and the router; each router file holds one unit's body; each
+native file holds the generated header and one unit's body. There is no region and no
+`guidance/manifest.json`. `check` compares them byte for byte; an extra file in `.farna-guidance/`
+is `W107_OUTSIDE_OWNERSHIP` drift and is never deleted.
+
+A repository may also keep a hand-authored `AGENTS.md`, for example one it had before adopting
+native guidance. That file is not this tool's output, so the guidance inventory would fail it as
+unrecorded. Declare it once in the config as `guidance.userOwned: [{ "path": "<path>/AGENTS.md",
+"sha256": "<digest>" }]`; the inventory then passes it only while the bytes still match the digest.
+See [the guidance inventory](#the-guidance-inventory-and-the-profile-tree-sha).
 
 A region's marker lines are complete lines with exactly this syntax:
 
@@ -824,8 +834,9 @@ guidance unit is one Markdown file under `.farna/resources/guidance/`. There are
 
 - **`always`** (the default) is the always-on surface. Every always-on unit is rendered into the
   root `AGENTS.md`, so every session pays for it.
-- **`scoped`** is a separate file under `.farna-guidance/`. It is read only when the work touches
-  a path that matches one of its repo-relative globs.
+- **`scoped`** is a separate file. By default (`emit: router`) it is written under
+  `.farna-guidance/`; a unit may instead set `emit: native` to write `<directory>/AGENTS.md`. Either
+  shape is read only when the work touches a path that matches one of its repo-relative globs.
 
 A persona opts in with `resources: [guidance/<id>]`. Guidance is a workspace surface, so it is
 **profile mode only**: exactly one persona is live and owns the root `AGENTS.md`. Agent mode
@@ -837,8 +848,12 @@ references. `doctor` validates each configured target separately, so it reports 
 per target without rendering; the one-target refusal is the render/check gate.
 
 The compiler emits the scope into the root `AGENTS.md` router and records it in `.farna/lock.json`.
-The harness loads the scoped file at run time. The compiler cannot make a harness read a file, so
-the router is the instruction, and `doctor --explain` is how you check what a run would select.
+The compiler cannot make a harness read a file, so the router is the instruction, and
+`doctor --explain` is how you check what a run would select. A router-emitted scoped file lives
+under `.farna-guidance/`, which no harness auto-loads. A native per-directory unit is written to
+`<directory>/AGENTS.md` instead, and the router lists that directory and scope; whether a harness
+auto-loads a per-directory `AGENTS.md` is not measured in this release, so the guidance capability
+is reported as `emulated`, never `native` (see [Capability](#capability-matrix)).
 
 ### Source shape
 
@@ -930,8 +945,9 @@ AGENTS.md
 .farna/lock.json
 ```
 
-The runnable example also declares a `command/run-tests`, so its `generate` writes
-`.opencode/commands/run-tests.md` as well; the worked example above is the minimal guidance set.
+The runnable example also declares a `command/run-tests` and a native per-directory unit, so its
+`generate` writes `.opencode/commands/run-tests.md` and `src/AGENTS.md` as well; the worked example
+above is the minimal guidance set.
 
 The root `AGENTS.md` is a whole file:
 
@@ -1016,6 +1032,141 @@ drive letter, is a UNC path, uses a backslash or contains an empty segment is re
 ancestor with `F003_PATH_UNSAFE`: the profile describes the repository it reads, so it never
 follows a link outside it.
 
+### Per-directory native guidance
+
+A scoped unit normally emits a router file under `.farna-guidance/` (`emit: router`, the default).
+It may instead declare `emit: native`, which writes the unit's body to `<directory>/AGENTS.md` as a
+whole-file managed output. This is the shape a harness that reads per-directory `AGENTS.md` files
+expects.
+
+```markdown
+---
+kind: guidance
+id: api-rules
+displayName: API rules
+load: scoped
+emit: native
+directory: packages/api
+scope:
+  - "**/src/**"
+---
+
+Keep the API handlers thin.
+```
+
+A native unit has four more rules than a router unit:
+
+- it must be `load: scoped`; the always-on surface is the root `AGENTS.md`. `load: always` with
+  `emit: native` is `F001_INVALID_CONFIG`.
+- it must declare a repo-relative `directory`. A router unit may not declare one, and a native unit
+  may not omit it; either is `F001_INVALID_CONFIG`.
+- the `scope` stays the selector the router and `doctor --explain` use. The `directory` is only
+  where the file is written. For a native unit to be selected, the explained path must be **inside
+  the directory** *and* match a scope; a path outside the directory never selects it.
+- `safety: true` may not be native. The safety spine is always-on and router-emitted, so a native
+  per-directory file can never be its sole carrier.
+
+The root `AGENTS.md` router lists every scoped unit whatever its emit shape. A native line names
+the file the directory holds and the scope that tells the agent when to read it:
+
+```markdown
+- `api-rules` -> read `packages/api/AGENTS.md` for work under `packages/api` when it touches `**/src/**`. API rules.
+```
+
+The emitted native file is the generated header, a blank line, then the body:
+
+```markdown
+This file is generated by farna-bootstrapper. Edit `.farna/resources/guidance/` and re-run generate; do not edit this file.
+
+Keep the API handlers thin.
+```
+
+A native file is a whole-file lockfile entry: it carries a SHA-256 and size and no `shape`, and
+`check` compares it byte for byte. The lockfile's resolved guidance record for the unit also names
+`emit: native`, the `directory` and the emitted `path`, so a change of directory is drift even
+before the bytes move.
+
+#### Directory refusals
+
+`directory` is validated with the same grammar as a scope entry, plus three native-only rules. The
+following are `F001_INVALID_CONFIG`:
+
+- `.` — the repository root is the always-on router file, not a native directory.
+- `.farna-guidance` and any descendant — that name is the compiler-owned router output.
+- an absolute path, a `..` segment, a drive letter, a UNC path or a backslash.
+- a directory containing a `.git` or `node_modules` segment, because the inventory excludes those
+  directories and the emitted file would never be checked.
+- a duplicate directory, or two native directories on one ancestor chain. Two units writing the
+  same file are refused, and a directory nested under or containing another native directory is
+  refused. Nested per-directory guidance is refused in this slice rather than assuming a harness
+  precedence order between a parent and a child `AGENTS.md`.
+
+Valid units are checked first at the source loader and again in the resolver, so a hand-built
+source cannot bypass the overlap rule.
+
+#### The guidance inventory and the profile tree SHA
+
+When the source declares guidance, `check` does more than compare the files the current plan
+produces. An `AGENTS.md` anywhere else in the repository could shadow, duplicate or contradict a
+native one, so `check` walks the profile root without following symbolic links (excluding `.git`
+and `node_modules`) and classifies every `AGENTS.md` it finds:
+
+- **recorded and byte-equal** passes;
+- **recorded and drifted** is drift (`F007_DRIFT`, kind `modified`);
+- **unrecorded and not declared user-owned** fails closed (`W107_OUTSIDE_OWNERSHIP`, kind
+  `unexpected`) naming the path;
+- **declared user-owned and digest-matched** passes;
+- **declared user-owned and mismatched** fails;
+- a **symlinked `AGENTS.md`**, or a native file behind a **symlinked ancestor**, fails;
+- a file that **nests** with a native directory fails.
+
+The gate runs only when the source declares guidance, so a repository with no guidance is never
+failed for an unrelated `AGENTS.md`.
+
+`check` also computes the **profile tree SHA**, an observed digest of the generated tree as it
+exists on disk. It is computed over the sorted set of the root `AGENTS.md`, every native
+`<directory>/AGENTS.md`, every file under `.farna-guidance/`, the generated
+`.opencode/agents/<persona>.md` (in profile mode) and `.farna/lock.json`; for each path in sorted
+order it folds the relative POSIX path, a NUL byte, the file's SHA-256 hex digest and a newline
+into one SHA-256. `check` prints `profile_tree_sha: <hex>` and the `--json` payload carries it as
+`profileTreeSha`. The digest is an observed value: a pipeline is expected to compare it with the
+tree a run observed, and it is **never recorded in the lockfile**.
+
+#### User-owned `AGENTS.md`
+
+A hand-authored `AGENTS.md` that this tool did not write is not drift if the source declares it.
+The declaration is a list in the config:
+
+```jsonc
+// .farna/config.jsonc
+{
+  "schemaVersion": 1,
+  "targets": { "opencode": { "active": "builder" } },
+  "guidance": {
+    "userOwned": [{ "path": "notes/AGENTS.md", "sha256": "<64 lower-case hex characters>" }]
+  }
+}
+```
+
+Each entry names a `path` and a `sha256`. The path must be named `AGENTS.md`, must be repo-relative
+and root-confined, and may not sit inside an excluded directory. The digest is the whole file's
+SHA-256. The inventory passes the file only while its bytes still match that digest; an edited file
+fails, because the declaration no longer describes it. Recompute the digest and re-run `generate`
+after an intentional edit.
+
+`doctor` validates the native directory declarations and their disjointness, the user-owned
+declaration path shape and digest format, the safety spine and the 20 KiB always-on ceiling. It does
+not render or walk the tree: the inventory walk is a `check` gate.
+
+#### Capability
+
+The capability page reports the workspace `guidance` axis as **`emulated`** (basis `emitted`), not
+`native`, on every measured target. The compiler emits the root router and the per-directory
+`AGENTS.md` files, but it does not prove that a harness loads a per-directory file, and this
+release has no harness presence probe. `emulated` means the capability is carried by a mechanism
+that is not measured as native, so do not read the emitted native file as a promise of harness
+loading. A harness presence probe is the next change that could move the cell to `native`.
+
 ### The safety spine
 
 A unit with `safety: true` is the non-scopable spine. It must be `load: always` and must not
@@ -1029,7 +1180,8 @@ The root `AGENTS.md` is the always-on surface, and it is paid for on every sessi
 most **20 KiB (20,480 bytes)**. `generate`, `check` and `doctor` measure the rendered root file and
 refuse a larger one with `F001_INVALID_CONFIG`, naming the byte count and the ceiling. The action is
 to move path-specific text into a scoped unit, shorten the always-on units, or split a unit. The
-scoped files under `.farna-guidance/` are not part of this ceiling.
+router files under `.farna-guidance/` and the native `<directory>/AGENTS.md` files are not part of
+this ceiling.
 
 ### Composition
 
@@ -1040,20 +1192,25 @@ both paths. There is no multi-parent composition and no per-target guidance.
 
 ### Check and the lockfile
 
-`generate` records the root `AGENTS.md` and every scoped file as whole-file entries in
-`.farna/lock.json`, plus the resolved guidance metadata for the live persona (`id`, `load`, `scope`,
-`safety`, the contributing persona and the content digest). It does not write a
-`guidance/manifest.json`.
+`generate` records the root `AGENTS.md`, every `.farna-guidance/<id>.md` and every native
+`<directory>/AGENTS.md` as whole-file entries in `.farna/lock.json`, plus the resolved guidance
+metadata for the live persona (`id`, `load`, `emit`, the `directory` of a native unit, the emitted
+`path` of a scoped unit, `scope`, `safety`, the contributing persona and the content digest). It
+does not write a `guidance/manifest.json`.
 
 `check` compares the guidance tree with a fresh render:
 
-- a missing root `AGENTS.md` or scoped file is drift (`F007_DRIFT`, kind `missing`);
+- a missing root `AGENTS.md`, router file or native file is drift (`F007_DRIFT`, kind `missing`);
 - a changed file is drift (`F007_DRIFT`, kind `modified`);
 - an extra file inside `.farna-guidance/` is drift (`W107_OUTSIDE_OWNERSHIP`, kind `unexpected`)
   and is never deleted;
-- a scope change is drift even when the rendered bytes are identical, because the source digest
-  changes; when the source digest is unchanged, the recorded guidance metadata is compared too, so
-  a hand-edited lockfile or a record written before guidance existed is drift as well.
+- a scope or directory change is drift even when the rendered bytes are identical, because the
+  source digest changes; when the source digest is unchanged, the recorded guidance metadata is
+  compared too, so a hand-edited lockfile or a record written before guidance existed is drift as
+  well;
+- the [guidance inventory](#the-guidance-inventory-and-the-profile-tree-sha) classifies every
+  other `AGENTS.md` in the profile root, including a user-owned file declared in
+  `guidance.userOwned`.
 
 `generate` may remove a recorded guidance file the source no longer produces, under the same
 ownership guards as every other whole file: it must be a recorded regular file in the managed
@@ -1072,9 +1229,17 @@ frontmatter has no `$schema` key.
 | `id` | yes | lower-case kebab-case, 1 to 64 characters; must equal the file name stem | none | a bad shape, or an id that does not match the file name, is `F001_INVALID_CONFIG` |
 | `displayName` | yes | string, 1 to 80 characters | none | missing, empty or too long is `F001_INVALID_CONFIG` |
 | `load` | no | `always` or `scoped` | `always` | any other value is `F001_INVALID_CONFIG` |
+| `emit` | no | `router` or `native` | `router` | any other value is `F001_INVALID_CONFIG`; `native` with `load: always` is refused |
+| `directory` | required for `native`; forbidden for `router` | one repo-relative directory, 1 to 512 characters | none | a native unit with no directory, a router unit with one, or an invalid directory (see [Directory refusals](#directory-refusals)) is `F001_INVALID_CONFIG` |
 | `scope` | required for `scoped`; forbidden for `always` | array of 1 to 64 repo-relative globs, each 1 to 512 characters; no duplicates | none | a scoped unit with no scope, an always unit with a scope, or an invalid glob is `F001_INVALID_CONFIG` |
-| `safety` | no | boolean | `false` | `true` with `load: scoped` or with a scope is `F001_INVALID_CONFIG` |
+| `safety` | no | boolean | `false` | `true` with `load: scoped`, with a scope, or with `emit: native` is `F001_INVALID_CONFIG` |
 | body | yes | Markdown after the closing `---`; non-empty | none | an empty body is `F001_INVALID_CONFIG`; a credential-shaped literal is `F002_SECRET_LITERAL`, never echoed |
+
+The top-level `guidance` config object carries one field:
+
+| Field | Required | Type and values | Refusal |
+|---|---|---|---|
+| `guidance.userOwned` | no | array of at most 256 `{ path, sha256 }` entries; `path` is a repo-relative `AGENTS.md`, `sha256` is 64 lower-case hex characters | a path not named `AGENTS.md`, not root-confined or inside an excluded directory, a bad digest, or a duplicate path is `F001_INVALID_CONFIG` |
 
 A unit is one `.md` file directly under `.farna/resources/guidance/`. A directory, a symlink or a
 file with another extension is refused. The file must be UTF-8 without a BOM. The body is
@@ -1085,8 +1250,10 @@ emitted bytes. The frontmatter itself is YAML; duplicate keys are refused.
 
 The following are deliberately not shipped:
 
-- per-directory native `AGENTS.md` files; the surface is one root `AGENTS.md` plus
-  `.farna-guidance/`
+- a harness presence probe; the compiler emits the per-directory files but does not measure that a
+  harness loads them, so the capability stays `emulated`
+- nested per-directory guidance (a native directory under or containing another); the overlap is
+  refused rather than resolved by an assumed harness precedence
 - task tags
 - multi-parent composition
 - a `plugin` resource kind
@@ -1409,8 +1576,9 @@ example also runs `doctor` and `doctor --explain` in its test.
   (OpenCode 1.x, `opencode-ai`): the V1 agent frontmatter, the flat `mcp` map, the V1 command
   frontmatter and the `RulesyncHooksPlugin`. It writes the same paths as the V2 example.
 - [`examples/guidance/`](examples/guidance/) - profile mode on the `opencode` target with a scoped
-  guidance surface: one always-on safety spine, one ordinary always-on unit, one scoped unit and
-  one permission. It writes the root `AGENTS.md` and `.farna-guidance/backend-rules.md`, and its
+  guidance surface: one always-on safety spine, one ordinary always-on unit, one router-emitted
+  scoped unit, one native per-directory unit (`directory: src`) and one permission. It writes the
+  root `AGENTS.md`, `.farna-guidance/backend-rules.md` and the native `src/AGENTS.md`, and its
   README shows the `doctor --explain` output for a matching and a non-matching path.
 
 Each example has its own README with the exact commands and the files it writes. None commits
@@ -1447,9 +1615,16 @@ Deliberately out of scope:
   region of. `AGENTS.md` is now a whole-file guidance output in profile mode (see
   [Guidance](#guidance)); it is not a region. Nested regions and two targets owning two regions of
   one file are also not supported; a region exists only in a path the plan claims and records
-- per-directory native `AGENTS.md` files, task tags, multi-parent composition, a `plugin` resource
-  kind, persona knowledge or retrieval, and multi-target guidance; guidance is one root `AGENTS.md`
-  plus `.farna-guidance/`, and `generate`/`check` require exactly one target when it is resolved
+- a **harness presence probe**. The compiler emits per-directory `AGENTS.md` files, but whether a
+  harness loads them is not measured, so the guidance capability stays `emulated`, never `native`
+- **run-tree precondition wiring**. `check` exposes the profile tree SHA, but this repository does
+  not itself compare it against a run tree; a consuming pipeline does that
+- **nested per-directory precedence**. A native directory under or containing another is refused,
+  because the loaded text would otherwise depend on a harness precedence order this tool does not
+  assume
+- task tags, multi-parent composition, a `plugin` resource kind, persona knowledge or retrieval,
+  and multi-target guidance; `generate`/`check` require exactly one target when guidance is
+  resolved
 
 Recursive deletion is limited to directories the tool created. There are three sites:
 `src/render/stage.ts` removes the disposable `mkdtemp` stage, and `src/render/generate-lock.ts`
@@ -1597,12 +1772,20 @@ rendered by the pinned renderer and verified before a byte is written.
   ("requires profile mode"); `generate` and `check` refuse a config with more than one target that
   resolves guidance (`F001`, "guidance requires exactly one configured target in this slice"). The
   root `AGENTS.md` has one owning profile.
-- **The root `AGENTS.md` is generated.** Edit `.farna/resources/guidance/` and re-run `generate`;
-  the file's own header says the same. The scoped files under `.farna-guidance/` are generated too
-  and are not auto-loaded by a harness.
+- **The root `AGENTS.md`, the router files and the native files are all generated.** Edit
+  `.farna/resources/guidance/` and re-run `generate`; each generated file's own header says the
+  same. A router-emitted file under `.farna-guidance/` is not auto-loaded by a harness. A native
+  file is written to `<directory>/AGENTS.md`, where a per-directory-aware harness might load it,
+  but that loading is not measured in this release.
 - **The router is prose; the compiler emits and records the scope.** The compiler cannot make a
   harness read a scoped file. `doctor --explain <path>` answers what a run would select with the
-  same matcher.
+  same matcher, including the native file path for a path inside a native directory.
+- **A native file is checked twice.** The whole-file comparison catches a changed native file, and
+  the guidance inventory catches an `AGENTS.md` that was never recorded, a mismatched user-owned
+  file, and a symlinked or nested one. A repository with no guidance is not walked.
+- **The profile tree SHA is observed, not recorded.** `check` prints it and `--json` carries
+  `profileTreeSha`; it is never written to `.farna/lock.json`, because it describes the tree on
+  disk, not the source.
 - **Scope order is canonical.** The loader sorts scope entries, so the router and the lockfile do
   not depend on the order they were written in. A scope edit is drift even when the rendered bytes
   are identical.

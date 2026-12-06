@@ -16,28 +16,32 @@ examples/guidance/
         safety-spine.md                load: always, safety: true
         house-rules.md                 load: always
         backend-rules.md               load: scoped, scope: src/** and **/src/**
+        source-rules.md                load: scoped, emit: native, directory: src
       permissions/
         builder-default.jsonc
       commands/
         run-tests.md
 ```
 
-`generate` writes the always-on units and the scoped router into the root
-`AGENTS.md`, one file per scoped unit under `.farna-guidance/`, and the live
-persona's OpenCode 2.x artefacts:
+`generate` writes the always-on units and the router into the root
+`AGENTS.md`, one file per router-emitted scoped unit under `.farna-guidance/`, one file per native
+per-directory unit at `<directory>/AGENTS.md`, and the live persona's OpenCode 2.x artefacts:
 
 ```
 AGENTS.md
 .farna-guidance/backend-rules.md
+src/AGENTS.md
 .opencode/agents/builder.md
 .opencode/commands/run-tests.md
 .farna/lock.json
 ```
 
-The root `AGENTS.md` is a whole-file lockfile record. The safety spine is rendered
-first, then the other always-on units, then a router of the scoped set. A scoped
-file is not auto-loaded by the harness: the router tells the agent to read it when
-its work touches a matching path.
+The root `AGENTS.md` is a whole-file lockfile record. The safety spine is rendered first, then the
+other always-on units, then a router of the scoped set. A router-emitted scoped file is not
+auto-loaded by the harness: the router tells the agent to read it when its work touches a matching
+path. A native file is written to `src/AGENTS.md`, where a per-directory-aware harness might load
+it, and the router lists that directory and scope too; whether a harness loads it is not measured
+in this release.
 
 ## Run it
 
@@ -84,6 +88,8 @@ explain src/db/index.ts
       scope  src/**  matches src/db/index.ts
     load  house-rules  AGENTS.md
     load  safety-spine  AGENTS.md
+    load  source-rules  src/AGENTS.md
+      scope  src/**  matches src/db/index.ts
 ```
 
 A path that matches no scope skips the scoped unit:
@@ -100,11 +106,15 @@ explain docs/guide.md
       scope  src/**  no match
     load  house-rules  AGENTS.md
     load  safety-spine  AGENTS.md
+    skip  source-rules  src/AGENTS.md
+      scope  src/**  no match
 ```
 
 A scope glob matches any `/`-normalised suffix of the repository-relative path,
-case-insensitively. Every matching scope loads; no match loads none. The full
-protocol is in the root [README](../../README.md#guidance).
+case-insensitively. Every matching scope loads; no match loads none. A native unit
+is selected only when the path is also inside its directory, so `docs/guide.md`
+skips `source-rules` even though a `src/**`-like glob could match another suffix.
+The full protocol is in the root [README](../../README.md#guidance).
 
 ## Inspect the plan without writing
 
