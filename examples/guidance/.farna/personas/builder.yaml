@@ -6,5 +6,6 @@ resources:
   - guidance/safety-spine
   - guidance/house-rules
   - guidance/backend-rules
+  - guidance/source-rules
   - permission/builder-default
   - command/run-tests
