@@ -27,7 +27,7 @@ release may contain a breaking change; every change of that kind is listed under
 - **`check` and `doctor` cover guidance.** `check` compares the expected guidance set byte for byte,
   reports a missing or extra file as drift, and reports a scope change even when the rendered bytes
   are identical. `doctor` validates the scope grammar and root confinement, orphan guidance, load /
-  scope consistency, the safety spine and a 64 KiB always-on ceiling, and `doctor --explain <path>`
+  scope consistency, the safety spine and a 20 KiB always-on ceiling, and `doctor --explain <path>`
   prints the resolved set and the selector chain for a path using the same matcher as a run.
 
 ### Changed

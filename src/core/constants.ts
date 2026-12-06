@@ -127,9 +127,10 @@ export type GuidanceLoad = (typeof GUIDANCE_LOADS)[number];
  * The hard ceiling for the always-on guidance surface, in bytes. The always-on
  * text is injected into every session, so an unbounded body is a cost every
  * agent pays on every turn; a profile whose always-on surface exceeds this is
- * refused rather than silently compiled.
+ * refused rather than silently compiled. The ceiling matches the current
+ * devtools guidance operating budget.
  */
-export const GUIDANCE_ALWAYS_MAX_BYTES = 64 * 1024;
+export const GUIDANCE_ALWAYS_MAX_BYTES = 20 * 1024;
 
 /** A scope is a bounded list of bounded repo-relative globs. */
 export const GUIDANCE_SCOPE_MAX_ENTRIES = 64;

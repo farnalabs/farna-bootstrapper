@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { runGenerate } from '../../src/cli/commands/generate.js';
 import { resolveSource } from '../../src/compose/resolve.js';
 import { loadConfig } from '../../src/config/load.js';
+import { GUIDANCE_ALWAYS_MAX_BYTES } from '../../src/core/constants.js';
 import { FarnaError } from '../../src/core/errors.js';
 import { expectedGuidancePaths } from '../../src/guidance/emit.js';
 import { UpstreamRenderTarget } from '../../src/render/upstream.js';
@@ -188,7 +189,7 @@ describe('guidance emission', () => {
     try {
       const path = join(repo.root, '.farna/resources/guidance/safety-spine.md');
       const original = await readFile(path, 'utf8');
-      const filler = 'x'.repeat(70 * 1024);
+      const filler = 'x'.repeat(GUIDANCE_ALWAYS_MAX_BYTES);
       await writeFile(path, `${original}\n${filler}\n`, 'utf8');
       const failure = await expectFarna(repo, 'F001_INVALID_CONFIG');
       expect(failure.message).toContain('ceiling');
