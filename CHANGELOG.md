@@ -15,6 +15,11 @@ release may contain a breaking change; every change of that kind is listed under
   before the first byte, so a warning leaves no file written and no partial tree; `doctor` and
   `check` report and exit `1`. The warning set, the rendered bytes and every severity are unchanged,
   and `--json` carries the warnings with the strict outcome (`enabled`, `failed`, `warningCount`).
+- **A coverage gate.** The Linux CI test step now runs `npm run test:coverage`
+  (`vitest run --coverage`) with V8 coverage over `src/**`, a text summary and `coverage/lcov.info`,
+  and floors at statements 89, branches 80, functions 95 and lines 89 — the measured figures rounded
+  down to whole percent. The macOS job stays on plain `npm test`, and the test-count gate is
+  unchanged.
 
 ### Fixed
 

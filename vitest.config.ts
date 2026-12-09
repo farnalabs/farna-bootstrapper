@@ -9,5 +9,27 @@ export default defineConfig({
     // observe a half-written or absent `dist` and report a spurious CLI failure.
     // One file at a time costs seconds and removes the race entirely.
     fileParallelism: false,
+    coverage: {
+      // V8 is the instrumentation Vitest bundles for Node, so no extra
+      // transformer runs over the sources. `text` prints the per-file table
+      // (and the summary CI reads); `lcov` writes `coverage/lcov.info` for an
+      // external viewer without adding a service or an upload step.
+      provider: 'v8',
+      reporter: ['text', 'lcov'],
+      // Measure the shipped source only. `tests/` exercises it, and `dist/` is
+      // the compiled copy, so counting either would inflate the figures.
+      include: ['src/**/*.ts'],
+      exclude: ['src/**/*.d.ts'],
+      // Floors are the measured figures rounded down to whole percent, so the
+      // gate catches a regression without failing on the noise of a re-run.
+      // Raise them deliberately when coverage improves; never lower one to make
+      // a red run pass.
+      thresholds: {
+        statements: 89,
+        branches: 80,
+        functions: 95,
+        lines: 89,
+      },
+    },
   },
 });

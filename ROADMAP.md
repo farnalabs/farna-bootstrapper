@@ -93,8 +93,8 @@ The larger work, deliberately not next, with the reason each one waits.
   `.farna/local.jsonc` overrides, model resources, and workspace resource kinds in agent mode.
 - **A starter library of example personas.** The `examples/` trees show complete source trees, but
   there is no curated set of personas to start from.
-- **Compiled standalone binaries, release checksums, and a coverage gate.** The package is published
-  as an npm tarball with provenance today, and CI has no coverage threshold.
+- **Compiled standalone binaries and release checksums.** The package is published as an npm tarball
+  with provenance today.
 
 ## Not planned
 
