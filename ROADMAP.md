@@ -89,7 +89,7 @@ The larger work, deliberately not next, with the reason each one waits.
   demand. Each one follows the
   [Adding a verified target](CONTRIBUTING.md#adding-a-verified-target) checklist.
 - **The remaining declared-but-not-implemented source features** named in the README: per-target
-  `exclude` and target filters, `patch`/`replaceWith`, `--strict`, `--accept-config` gating,
+  `exclude` and target filters, `patch`/`replaceWith`, `--accept-config` gating,
   `.farna/local.jsonc` overrides, model resources, and workspace resource kinds in agent mode.
 - **A starter library of example personas.** The `examples/` trees show complete source trees, but
   there is no curated set of personas to start from.

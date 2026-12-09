@@ -22,7 +22,12 @@ import {
 import { invalidConfig } from '../../core/errors.js';
 import { assertGuidanceCeiling, explainGuidance, renderGuidanceRoot } from '../../guidance/emit.js';
 import { resolveExplainPath, type ScopeMatch, scopeEntryProblem } from '../../guidance/scope.js';
-import { sortWarnings, type Warning } from '../../report/warnings.js';
+import {
+  type StrictOutcome,
+  sortWarnings,
+  strictOutcome,
+  type Warning,
+} from '../../report/warnings.js';
 import { loadSource, type SourceTree } from '../../source/load.js';
 
 /** One resolved resource with the attribution `doctor` prints. */
@@ -117,13 +122,15 @@ export type DoctorTargetResult = {
 };
 
 export type DoctorResult = {
-  ok: true;
+  ok: boolean;
   configPath: string;
   /** One entry per configured target, in target-id order. */
   targets: DoctorTargetResult[];
   /** Present only when `--explain <path>` was passed. */
   explain?: DoctorExplain;
   warnings: Warning[];
+  /** The `--strict` outcome: any warning is a failure when strict was requested. */
+  strict: StrictOutcome;
 };
 
 /** The emitted path for one unit: native directory, scoped file, or the root. */
@@ -360,6 +367,8 @@ export type DoctorOptions = {
    * emission and the router use, so this answer cannot disagree with a run.
    */
   explain?: string;
+  /** Fail (exit 1) when the source produces any warning. */
+  strict?: boolean;
 };
 
 /**
@@ -429,11 +438,14 @@ export async function runDoctor(
     };
   }
 
+  const sorted = sortWarnings(warnings);
+  const strict = strictOutcome(options.strict === true, sorted);
   return {
-    ok: true,
+    ok: !strict.failed,
     configPath: CONFIG_PATH,
     targets,
     ...(explain === undefined ? {} : { explain }),
-    warnings: sortWarnings(warnings),
+    warnings: sorted,
+    strict,
   };
 }

@@ -233,6 +233,39 @@ describe('doctor', () => {
     }
   });
 
+  it('fails under --strict when the source warns, and passes when clean', async () => {
+    const warned = await createTempRepo('composed');
+    const clean = await createTempRepo('demo');
+    try {
+      const lenient = await runDoctor(warned.root);
+      expect(lenient.warnings.length).toBeGreaterThan(0);
+      expect(lenient.strict).toEqual({
+        enabled: false,
+        failed: false,
+        warningCount: lenient.warnings.length,
+      });
+      expect(lenient.ok).toBe(true);
+
+      const strict = await runDoctor(warned.root, { strict: true });
+      expect(strict.warnings.length).toBe(lenient.warnings.length);
+      expect(strict.strict).toEqual({
+        enabled: true,
+        failed: true,
+        warningCount: strict.warnings.length,
+      });
+      expect(strict.ok).toBe(false);
+      expect(formatDoctor(strict)).toContain('warning(s) under --strict');
+
+      const cleanResult = await runDoctor(clean.root, { strict: true });
+      expect(cleanResult.warnings).toHaveLength(0);
+      expect(cleanResult.strict).toEqual({ enabled: true, failed: false, warningCount: 0 });
+      expect(cleanResult.ok).toBe(true);
+    } finally {
+      await warned.cleanup();
+      await clean.cleanup();
+    }
+  });
+
   it.skipIf(skipSymlinks)('refuses a symlinked source file with F003', async () => {
     const repo = await createTempRepo('demo');
     const outside = await createEmptyTempDir();

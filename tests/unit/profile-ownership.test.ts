@@ -826,6 +826,7 @@ describe('reporting', () => {
       files: [],
       removed: [],
       warnings: [],
+      strict: { enabled: false, failed: false, warningCount: 0 },
     });
     expect(report).toContain('managed 1 file(s), 0 unchanged, 1 removed');
     expect(report).toContain('not live builder');
@@ -962,6 +963,7 @@ describe('reporting', () => {
           message: 'message\u001b[31mred',
         },
       ],
+      strict: { enabled: false, failed: false, warningCount: 1 },
     });
     expect(report).toContain('message\\u001b[31mred');
     expect(report).not.toContain('\u001b');

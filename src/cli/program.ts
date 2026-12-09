@@ -176,21 +176,23 @@ remains the default.`,
     .exitOverride()
     .description('validate the source without rendering or writing anything')
     .option('--explain <path>', 'print the resolved guidance set and selector chain for a path')
+    .option('--strict', 'exit 1 when the source produces any warning')
     .option('--json', 'print one JSON object')
-    .action(async (options: { explain?: string; json?: boolean }) => {
+    .action(async (options: { explain?: string; strict?: boolean; json?: boolean }) => {
       await emit('doctor', options.json === true, context, async () => {
         const result = await runDoctor(context.cwd, {
           ...(options.explain === undefined ? {} : { explain: options.explain }),
+          strict: options.strict === true,
         });
         return {
           payload: {
             schemaVersion: CLI_SCHEMA_VERSION,
             command: 'doctor',
             ...result,
-            exitCode: EXIT.ok,
+            exitCode: result.ok ? EXIT.ok : EXIT.invalidConfig,
           },
           text: formatDoctor(result),
-          exitCode: EXIT.ok,
+          exitCode: result.ok ? EXIT.ok : EXIT.invalidConfig,
         };
       });
     });
@@ -221,9 +223,16 @@ remains the default.`,
       'take ownership of every existing planned managed output (required when the lockfile is missing)',
     )
     .option('--persona <id>', 'run profile mode as this persona (overrides the configured active)')
+    .option('--strict', 'write nothing and exit 1 when the source produces any warning')
     .option('--json', 'print one JSON object')
     .action(
-      async (options: { adopt?: boolean; dryRun?: boolean; json?: boolean; persona?: string }) => {
+      async (options: {
+        adopt?: boolean;
+        dryRun?: boolean;
+        json?: boolean;
+        persona?: string;
+        strict?: boolean;
+      }) => {
         await emit('generate', options.json === true, context, async () => {
           const result = await runGenerate(
             {
@@ -231,6 +240,7 @@ remains the default.`,
               dryRun: options.dryRun === true,
               ...(options.adopt === true ? { adopt: true } : {}),
               ...(options.persona === undefined ? {} : { persona: options.persona }),
+              strict: options.strict === true,
             },
             context.renderer,
           );
@@ -239,10 +249,10 @@ remains the default.`,
               schemaVersion: CLI_SCHEMA_VERSION,
               command: 'generate',
               ...result,
-              exitCode: EXIT.ok,
+              exitCode: result.ok ? EXIT.ok : EXIT.invalidConfig,
             },
             text: formatGenerate(result),
-            exitCode: EXIT.ok,
+            exitCode: result.ok ? EXIT.ok : EXIT.invalidConfig,
           };
         });
       },
@@ -253,11 +263,13 @@ remains the default.`,
     .exitOverride()
     .description('regenerate into a temporary directory and compare with the repository')
     .option('--persona <id>', 'run profile mode as this persona (overrides the configured active)')
+    .option('--strict', 'exit 1 when the source produces any warning')
     .option('--json', 'print one JSON object')
-    .action(async (options: { json?: boolean; persona?: string }) => {
+    .action(async (options: { json?: boolean; persona?: string; strict?: boolean }) => {
       await emit('check', options.json === true, context, async () => {
         const result = await runCheck(context.cwd, context.renderer, {
           ...(options.persona === undefined ? {} : { persona: options.persona }),
+          strict: options.strict === true,
         });
         const payload: Record<string, unknown> = {
           schemaVersion: CLI_SCHEMA_VERSION,
@@ -270,10 +282,17 @@ remains the default.`,
           // code is always the drift code; an item's own code (`W107` for
           // content outside ownership) stays in the `drift` array, because a
           // path that sorts first must not decide what kind of failure the run
-          // is.
-          payload['code'] = DRIFT_CODE;
-          payload['subject'] = allCheckDrift(result)[0]?.path ?? null;
-          payload['message'] = 'managed output drifted from a fresh render';
+          // is. A `--strict` failure with no drift has no drift code to carry.
+          const drift = allCheckDrift(result);
+          if (drift.length > 0) {
+            payload['code'] = DRIFT_CODE;
+            payload['subject'] = drift[0]?.path ?? null;
+            payload['message'] = 'managed output drifted from a fresh render';
+          } else {
+            payload['code'] = null;
+            payload['subject'] = null;
+            payload['message'] = `--strict failed: ${result.strict.warningCount} warning(s)`;
+          }
         }
         return { payload, text: formatCheck(result), exitCode: result.exitCode };
       });

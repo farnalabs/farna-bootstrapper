@@ -778,6 +778,91 @@ describe('the built CLI', () => {
     }, 60_000);
   });
 
+  describe('--strict', () => {
+    it('doctor exits 1 on a warning only with --strict and carries the outcome in JSON', async () => {
+      const warned = await createTempRepo('composed');
+      const clean = await createTempRepo('demo');
+      try {
+        const lenient = await runCli(warned.root, ['doctor', '--json']);
+        expect(lenient.code).toBe(0);
+        const lenientBody = parseObject(lenient.stdout);
+        expect(lenientBody['ok']).toBe(true);
+        expect((lenientBody['warnings'] as unknown[]).length).toBeGreaterThan(0);
+        expect(lenientBody['strict']).toEqual({
+          enabled: false,
+          failed: false,
+          warningCount: (lenientBody['warnings'] as unknown[]).length,
+        });
+
+        const strict = await runCli(warned.root, ['doctor', '--strict', '--json']);
+        expect(strict.code).toBe(1);
+        const strictBody = parseObject(strict.stdout);
+        expect(strictBody['ok']).toBe(false);
+        expect(strictBody['exitCode']).toBe(1);
+        expect((strictBody['warnings'] as unknown[]).length).toBeGreaterThan(0);
+        expect(strictBody['strict']).toEqual({
+          enabled: true,
+          failed: true,
+          warningCount: (strictBody['warnings'] as unknown[]).length,
+        });
+
+        const cleanResult = await runCli(clean.root, ['doctor', '--strict', '--json']);
+        expect(cleanResult.code).toBe(0);
+        const cleanBody = parseObject(cleanResult.stdout);
+        expect(cleanBody['ok']).toBe(true);
+        expect(cleanBody['strict']).toEqual({ enabled: true, failed: false, warningCount: 0 });
+      } finally {
+        await warned.cleanup();
+        await clean.cleanup();
+      }
+    });
+
+    it('generate --strict writes nothing on a warning, and check --strict exits 1', async () => {
+      const repo = await createTempRepo('composed');
+      const clean = await createTempRepo('demo');
+      try {
+        const before = await hashTree(repo.root);
+        const refused = await runCli(repo.root, ['generate', '--strict', '--json']);
+        expect(refused.code).toBe(1);
+        expect(await hashTree(repo.root)).toBe(before);
+        const refusedBody = parseObject(refused.stdout);
+        expect(refusedBody['ok']).toBe(false);
+        expect(refusedBody['exitCode']).toBe(1);
+        expect((refusedBody['warnings'] as unknown[]).length).toBeGreaterThan(0);
+        expect(refusedBody['strict']).toMatchObject({ enabled: true, failed: true });
+        expect(filesOf(refusedBody).every((file) => file.status === 'refused')).toBe(true);
+
+        // A plain generate still writes, then check reports the warning without
+        // --strict and fails with it.
+        const written = await runCli(repo.root, ['generate', '--json']);
+        expect(written.code).toBe(0);
+        const lenientCheck = await runCli(repo.root, ['check', '--json']);
+        expect(lenientCheck.code).toBe(0);
+        expect(parseObject(lenientCheck.stdout)['ok']).toBe(true);
+
+        const strictCheck = await runCli(repo.root, ['check', '--strict', '--json']);
+        expect(strictCheck.code).toBe(1);
+        const strictBody = parseObject(strictCheck.stdout);
+        expect(strictBody['ok']).toBe(false);
+        expect(strictBody['exitCode']).toBe(1);
+        expect((strictBody['warnings'] as unknown[]).length).toBeGreaterThan(0);
+        expect(strictBody['strict']).toMatchObject({ enabled: true, failed: true });
+        expect(strictBody['code']).toBeNull();
+
+        const cleanResult = await runCli(clean.root, ['generate', '--strict', '--json']);
+        expect(cleanResult.code).toBe(0);
+        expect(parseObject(cleanResult.stdout)['strict']).toEqual({
+          enabled: true,
+          failed: false,
+          warningCount: 0,
+        });
+      } finally {
+        await repo.cleanup();
+        await clean.cleanup();
+      }
+    });
+  });
+
   it('emits a JSON failure object and exit 1 for an unknown command', async () => {
     const repo = await createTempRepo();
     try {

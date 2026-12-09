@@ -37,7 +37,7 @@ import {
   parseStructuredDocument,
   structuredOwnedKeys,
 } from '../../render/structured.js';
-import type { Warning } from '../../report/warnings.js';
+import { type StrictOutcome, strictOutcome, type Warning } from '../../report/warnings.js';
 
 export type DriftKind = 'missing' | 'modified' | 'unexpected';
 
@@ -52,6 +52,8 @@ export type DriftItem = {
 export type CheckOptions = {
   /** The `--persona` override. It selects profile mode and wins over the config. */
   persona?: string;
+  /** Exit 1 when the source produces any warning, even with no drift. */
+  strict?: boolean;
 };
 
 /** One configured target's comparison. */
@@ -96,6 +98,8 @@ export type CheckResult = {
    */
   profileTreeSha?: string;
   warnings: Warning[];
+  /** The `--strict` outcome: any warning is a failure when strict was requested. */
+  strict: StrictOutcome;
 };
 
 /** Every drift item, across every target and the run, in path order. */
@@ -527,15 +531,18 @@ export async function runCheck(
   }
   runDrift.sort((a, b) => compareCodepoints(a.path, b.path));
   const allDrift = [...targets.flatMap((target) => target.drift), ...runDrift];
+  const strict = strictOutcome(options.strict === true, prepared.warnings);
+  const failed = allDrift.length > 0 || strict.failed;
 
   return {
-    ok: allDrift.length === 0,
-    exitCode: allDrift.length === 0 ? EXIT.ok : EXIT.drift,
+    ok: !failed,
+    exitCode: failed ? EXIT.drift : EXIT.ok,
     targets,
     checked: runChecked,
     drift: runDrift,
     pending: runPending,
     ...(profileTreeSha === undefined ? {} : { profileTreeSha }),
     warnings: prepared.warnings,
+    strict,
   };
 }

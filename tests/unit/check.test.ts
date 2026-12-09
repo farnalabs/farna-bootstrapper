@@ -180,6 +180,39 @@ describe('check', () => {
     }
   });
 
+  it('fails under --strict on a warning-only tree and passes when clean', async () => {
+    const warned = await createTempRepo('composed');
+    const clean = await createTempRepo('demo');
+    try {
+      await runGenerate({ cwd: warned.root, dryRun: false }, new FakeRenderTarget());
+
+      const lenient = await runCheck(warned.root, new FakeRenderTarget());
+      expect(lenient.warnings.length).toBeGreaterThan(0);
+      expect(allCheckDrift(lenient)).toHaveLength(0);
+      expect(lenient.ok).toBe(true);
+      expect(lenient.exitCode).toBe(0);
+
+      const strict = await runCheck(warned.root, new FakeRenderTarget(), { strict: true });
+      expect(allCheckDrift(strict)).toHaveLength(0);
+      expect(strict.strict).toEqual({
+        enabled: true,
+        failed: true,
+        warningCount: strict.warnings.length,
+      });
+      expect(strict.ok).toBe(false);
+      expect(strict.exitCode).toBe(1);
+
+      await runGenerate({ cwd: clean.root, dryRun: false }, new FakeRenderTarget());
+      const cleanCheck = await runCheck(clean.root, new FakeRenderTarget(), { strict: true });
+      expect(cleanCheck.warnings).toHaveLength(0);
+      expect(cleanCheck.ok).toBe(true);
+      expect(cleanCheck.exitCode).toBe(0);
+    } finally {
+      await warned.cleanup();
+      await clean.cleanup();
+    }
+  });
+
   it('compares bytes, so an invalid byte that decodes to U+FFFD is drift and is repaired', async () => {
     const repo = await createTempRepo();
     try {

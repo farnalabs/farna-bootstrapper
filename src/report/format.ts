@@ -81,6 +81,7 @@ function runLevelLines(
 
 export function formatGenerate(result: GenerateResult): string {
   const lines = ['farna-bootstrapper generate'];
+  const refused = result.strict.failed;
   for (const target of result.targets) {
     const pending = target.files.filter(
       (file) => file.status === 'would-write' || file.status === 'written',
@@ -95,10 +96,13 @@ export function formatGenerate(result: GenerateResult): string {
     const updated = updates === 0 ? '' : `, ${updates}${result.dryRun ? ' would be' : ''} updated`;
     // A dry-run says how many files it WOULD write, never the size of the plan:
     // "would write 3 file(s)" when every file already matches is a false claim.
-    // Each target's summary counts only that target's files.
-    const summary = result.dryRun
-      ? `would write ${pending} file(s), ${unchanged} unchanged, ${removals} would be removed${updated}`
-      : `managed ${pending} file(s), ${unchanged} unchanged, ${removals} removed${updated}`;
+    // Each target's summary counts only that target's files. A strict refusal
+    // wrote nothing, so it reports the plan as refused rather than managed.
+    const summary = refused
+      ? `refused ${target.files.length} file(s); nothing written (--strict)`
+      : result.dryRun
+        ? `would write ${pending} file(s), ${unchanged} unchanged, ${removals} would be removed${updated}`
+        : `managed ${pending} file(s), ${unchanged} unchanged, ${removals} removed${updated}`;
     lines.push(`  target ${target.target} (${modeLabel(target.mode, target.activePersona)})`);
     const notLive = notLiveLine(target.mode, target.notLive);
     if (notLive !== undefined) {
@@ -115,6 +119,9 @@ export function formatGenerate(result: GenerateResult): string {
   }
   lines.push(...runLevelLines(result.files, result.removed));
   lines.push(...warningLines(result.warnings));
+  if (refused) {
+    lines.push('', 'generate: refused by --strict, no file written');
+  }
   return `${lines.join('\n')}\n`;
 }
 
@@ -163,7 +170,14 @@ export function formatCheck(result: CheckResult): string {
     lines.push('', `profile_tree_sha: ${result.profileTreeSha}`);
   }
   lines.push(...warningLines(result.warnings));
-  lines.push('', result.ok ? 'check: clean' : 'check: drift');
+  const drifted =
+    result.targets.some((target) => target.drift.length > 0) || result.drift.length > 0;
+  const verdict = drifted
+    ? 'check: drift'
+    : result.strict.failed
+      ? `check: ${result.strict.warningCount} warning(s) under --strict`
+      : 'check: clean';
+  lines.push('', verdict);
   return `${lines.join('\n')}\n`;
 }
 
@@ -268,7 +282,12 @@ export function formatDoctor(result: DoctorResult): string {
     }
   }
 
-  lines.push('', 'doctor: ok');
+  lines.push(
+    '',
+    result.strict.failed
+      ? `doctor: ${result.strict.warningCount} warning(s) under --strict`
+      : 'doctor: ok',
+  );
   return `${lines.join('\n')}\n`;
 }
 
