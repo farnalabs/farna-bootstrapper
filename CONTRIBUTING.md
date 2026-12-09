@@ -32,7 +32,7 @@ Run every gate before opening a pull request. A change is not ready while any of
 ```sh
 npm run lint
 npm run typecheck
-npm test -- --reporter=default --reporter=json --outputFile=vitest-report.json
+npm run test:coverage -- --reporter=default --reporter=json --outputFile=vitest-report.json
 node scripts/assert-test-count.mjs vitest-report.json
 npm run build
 npm audit --audit-level=moderate
@@ -47,12 +47,18 @@ What each gate is for:
 |---|---|
 | `lint` | formatting and the repository's lint rules (Biome) |
 | `typecheck` | `src/` **and** `tests/` under the full strict configuration |
-| `test` | the suites, including the real pinned renderer and the golden bytes |
+| `test:coverage` | the suites, including the real pinned renderer and the golden bytes, plus the coverage floor |
 | `assert-test-count` | no suite silently deleted, skipped, left as `todo`, or failing to collect |
 | `build` | the published `dist/` entry points |
 | `audit` | no known moderate-or-worse advisory in the dependency tree |
 | `assert-pack` | `prepack` built the entry points, and every tarball path is on the allowlist (`dist/` plus the legal files), with no source map |
 | `pack` / `publish-check` | the exact package npm will publish, without publishing it |
+
+`test:coverage` runs the same `vitest run` with V8 coverage over `src/**` and publishes a text table
+and `coverage/lcov.info`. It is the Linux CI test step; the macOS job runs plain `npm test`. The
+floors live in `vitest.config.ts` and are the measured figures rounded down to whole percent
+(currently statements 89, branches 80, functions 95, lines 89). Raise a floor deliberately when
+coverage improves; never lower one, skip a test, or delete one to make a red run pass.
 
 Do not use `--no-verify`, lower the minimum test count, or delete or disable a test to get a green
 run. If a test is genuinely wrong, fix it in place and explain why in the pull request.

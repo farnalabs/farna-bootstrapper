@@ -76,7 +76,12 @@ async function copyExample(name: string): Promise<{ root: string; cleanup: () =>
   };
 }
 
-describe('the shipped examples', () => {
+// Each test copies an example and drives the built CLI through `generate`,
+// `check` and `doctor` (several subprocess launches), which takes roughly two
+// to five seconds on its own. Under V8 coverage instrumentation the guidance
+// example alone reaches the 5s default, so give the suite an explicit bound
+// instead of relying on the framework default; the assertions are unchanged.
+describe('the shipped examples', { timeout: 30_000 }, () => {
   it('renders the Claude Code example and passes check from its own directory', async () => {
     const example = await copyExample('claude-code');
     try {

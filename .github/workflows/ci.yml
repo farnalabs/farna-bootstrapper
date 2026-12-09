@@ -75,8 +75,13 @@ jobs:
       - name: Check the committed agent configuration
         run: node dist/cli/main.js check --strict
 
-      - name: Test
-        run: npm test -- --reporter=default --reporter=json --outputFile=vitest-report.json
+      # The coverage run is the test run: `test:coverage` still executes the
+      # whole suite and still writes the JSON report the count gate reads, and
+      # `vitest.config.ts` fails the step when a coverage floor is missed. macOS
+      # below stays on plain `npm test`: the suite is identical there, so a
+      # second instrumented run would only cost time.
+      - name: Test with coverage
+        run: npm run test:coverage -- --reporter=default --reporter=json --outputFile=vitest-report.json
 
       # A green run proves nothing if a suite was deleted, silently skipped,
       # failed to collect, or left a `todo`. This enumerates every
