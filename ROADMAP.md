@@ -31,6 +31,11 @@ What the published 0.5.1 release does. All of it is covered by the test suite an
   found the version check still applies and `W114_RENDERER_INTEGRITY_UNVERIFIED` names the gap.
 - **Fail-closed generation.** Every gate runs before the first byte is written, managed files are
   staged and renamed, and one `generate` runs at a time through a local single-writer lock.
+- **`--strict` on `doctor`, `generate` and `check`.** Any warning still prints, but the command exits
+  `1`. `generate --strict` fails closed before the first byte, so a warning leaves no file written
+  and no partial tree; `doctor` and `check` report and exit `1`. The warning set, the rendered bytes
+  and every severity are unchanged, and `--json` carries the warnings with the strict outcome. CI
+  runs `check --strict` on the committed configuration.
 - **Reproducible checking.** Two clean runs of the same source on one machine produce identical bytes
   and an identical lockfile, and `check` reports drift instead of repairing it silently. The same
   rules are machine-independent: the lockfile records no timestamp, hostname, absolute path, user
@@ -61,9 +66,13 @@ What the published 0.5.1 release does. All of it is covered by the test suite an
   `.opencode/agents/maintainer.md` are both generated from the same `.farna/` source, as the
   `claudecode` and `opencode` targets in agent mode. `check` runs in CI so an unregenerated source
   change or a hand-edited generated file fails the build.
+- **A coverage gate.** The Linux CI test step runs `npm run test:coverage` with V8 coverage over
+  `src/**`, a text summary and `coverage/lcov.info`, floored at statements 89, branches 80, functions
+  95 and lines 89. The macOS job stays on plain `npm test`, and the test-count gate is unchanged.
 - **The same CI steps on macOS.** A second CI job runs on macOS with every step identical to the
-  Linux job; it passed on its first run, including the full test suite and the `check` gate, so the
-  tool is verified on macOS as well as on Linux.
+  Linux job apart from the test step, which stays on plain `npm test` while Linux runs the suite
+  through the coverage gate; the job passed on its first run, including the full test suite and the
+  `check` gate, so the tool is verified on macOS as well as on Linux.
 - **A renderer-upgrade routine.** A weekly scheduled workflow (`.github/workflows/renderer-pin.yml`)
   detects when the pinned renderer is behind the published npm version, opens one tracking issue
   while it is behind, and closes it when the pin catches up. Absorbing an upgrade stays a documented
