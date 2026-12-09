@@ -8,6 +8,8 @@ release may contain a breaking change; every change of that kind is listed under
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-09
+
 ### Added
 
 - **`--strict` on `doctor`, `generate` and `check`.** When the source produces any warning, the
@@ -20,8 +22,6 @@ release may contain a breaking change; every change of that kind is listed under
   and floors at statements 89, branches 80, functions 95 and lines 89 — the measured figures rounded
   down to whole percent. The macOS job stays on plain `npm test`, and the test-count gate is
   unchanged.
-
-## [0.5.1] - 2026-12-09
 
 ### Fixed
 
