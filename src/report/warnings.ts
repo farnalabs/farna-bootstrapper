@@ -36,6 +36,25 @@ export function warning(input: WarningInput): Warning {
   };
 }
 
+/**
+ * The outcome of a run under `--strict`, carried in the report and the JSON
+ * payload. A warning is a report, not a failure, unless the caller asked for
+ * strict: then any warning fails the command (and `generate` writes nothing).
+ */
+export type StrictOutcome = {
+  /** Whether `--strict` was requested. */
+  enabled: boolean;
+  /** True only when strict was requested and at least one warning was reported. */
+  failed: boolean;
+  /** The number of warnings reported, whether or not strict was on. */
+  warningCount: number;
+};
+
+/** The strict outcome for a run, from the flag and the warnings it produced. */
+export function strictOutcome(enabled: boolean, warnings: readonly Warning[]): StrictOutcome {
+  return { enabled, failed: enabled && warnings.length > 0, warningCount: warnings.length };
+}
+
 /** Stable order for the lockfile and the report: code, then persona, then text. */
 export function sortWarnings(warnings: readonly Warning[]): Warning[] {
   return [...warnings].sort((a, b) => {

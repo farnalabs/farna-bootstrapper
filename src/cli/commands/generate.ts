@@ -23,13 +23,18 @@ import type { RenderTarget } from '../../render/port.js';
 import { type PreparedRender, prepareRender } from '../../render/prepare.js';
 import { mergeRegionText, regionEntryKey, regionIdOf } from '../../render/region.js';
 import { mergeStructuredText, structuredOwnedKeys } from '../../render/structured.js';
-import type { Warning } from '../../report/warnings.js';
+import { type StrictOutcome, strictOutcome, type Warning } from '../../report/warnings.js';
 
 export type GenerateOptions = {
   cwd: string;
   dryRun: boolean;
   /** The `--persona` override. It selects profile mode and wins over the config. */
   persona?: string;
+  /**
+   * Fail closed when the source produces any warning: nothing is written and
+   * the command exits 1, with the warnings still reported.
+   */
+  strict?: boolean;
   /**
    * Take ownership of every existing planned managed output. Required when the
    * lockfile is absent and a planned output exists: without it the tool cannot
@@ -45,7 +50,11 @@ export type GenerateOptions = {
 
 export type OrphanStatus = 'removed' | 'would-remove' | 'updated' | 'would-update' | 'missing';
 
-export type GenerateFileStatus = { path: string; status: FileStatus | 'would-write' };
+export type GenerateFileStatus = {
+  path: string;
+  /** `refused` means `--strict` found a warning and nothing was written. */
+  status: FileStatus | 'would-write' | 'refused';
+};
 export type GenerateOrphan = { path: string; status: OrphanStatus };
 
 /** One configured target's plan and outcome. */
@@ -66,7 +75,7 @@ export type GenerateTargetResult = {
 };
 
 export type GenerateResult = {
-  ok: true;
+  ok: boolean;
   dryRun: boolean;
   /** Paths taken over by `--adopt` (or, in a dry run, that would be). */
   adopted: string[];
@@ -79,6 +88,8 @@ export type GenerateResult = {
   files: GenerateFileStatus[];
   removed: GenerateOrphan[];
   warnings: Warning[];
+  /** The `--strict` outcome: a warning fails the run and writes nothing. */
+  strict: StrictOutcome;
 };
 
 /**
@@ -117,6 +128,7 @@ function assembleResult(
   removed: readonly GenerateOrphan[],
   adopted: readonly string[],
   dryRun: boolean,
+  strict: StrictOutcome,
 ): GenerateResult {
   const targets: GenerateTargetResult[] = prepared.targets.map((target) => {
     const paths = new Set(target.files.map((file) => file.path));
@@ -151,6 +163,38 @@ function assembleResult(
     files: files.filter((file) => !owned.has(file.path)),
     removed: runRemoved,
     warnings: prepared.warnings,
+    strict,
+  };
+}
+
+/**
+ * The result of a `--strict` run that found a warning before any write. Every
+ * planned path is reported as `refused` and the tree is untouched: the gate
+ * runs immediately after the verified render and before the lockfile is read or
+ * an orphan is removed, so there is no partial update to describe.
+ */
+function refusedResult(
+  prepared: PreparedRender,
+  strict: StrictOutcome,
+  dryRun: boolean,
+): GenerateResult {
+  return {
+    ok: false,
+    dryRun,
+    adopted: [],
+    targets: prepared.targets.map((target) => ({
+      target: target.source.target,
+      mode: target.source.mode,
+      activePersona: target.source.active,
+      notLive: target.source.notLive,
+      personas: target.source.personas.map((persona) => persona.id),
+      files: target.files.map((file) => ({ path: file.path, status: 'refused' as const })),
+      removed: [],
+    })),
+    files: [{ path: LOCK_PATH, status: 'refused' }],
+    removed: [],
+    warnings: prepared.warnings,
+    strict,
   };
 }
 
@@ -369,6 +413,13 @@ export async function runGenerate(
     const prepared = await prepareRender(options.cwd, renderer, {
       ...(options.persona === undefined ? {} : { persona: options.persona }),
     });
+    const strict = strictOutcome(options.strict === true, prepared.warnings);
+    // `--strict` fails closed before the lockfile is read, an orphan is
+    // removed or the first byte is written, so a warning cannot leave a
+    // partially updated tree.
+    if (strict.failed) {
+      return refusedResult(prepared, strict, options.dryRun);
+    }
     const recorded = await recordedState(options.cwd);
     const inspected = await inspectPlan(options.cwd, prepared.files);
     const existing = existingOutputs(prepared.files, inspected);
@@ -412,6 +463,7 @@ export async function runGenerate(
         })),
         adopted,
         true,
+        strict,
       );
     }
 
@@ -429,6 +481,7 @@ export async function runGenerate(
       removed.sort((a, b) => compareCodepoints(a.path, b.path)),
       adopted,
       false,
+      strict,
     );
   });
 }

@@ -182,6 +182,55 @@ describe('generate with the injected renderer', () => {
     }
   });
 
+  it('refuses before writing under --strict when the source warns, and writes a clean source', async () => {
+    const warned = await createTempRepo('composed');
+    const clean = await createTempRepo('demo');
+    try {
+      const before = await hashTree(warned.root);
+      const refused = await runGenerate(
+        { cwd: warned.root, dryRun: false, strict: true },
+        new FakeRenderTarget(),
+      );
+      expect(refused.warnings.length).toBeGreaterThan(0);
+      expect(refused.strict).toEqual({
+        enabled: true,
+        failed: true,
+        warningCount: refused.warnings.length,
+      });
+      expect(refused.ok).toBe(false);
+      // Fail closed before the first byte: not one managed file or lockfile.
+      expect(await hashTree(warned.root)).toBe(before);
+      expect(allFiles(refused).every((file) => file.status === 'refused')).toBe(true);
+      expect(allFiles(refused).map((file) => file.path)).toEqual([
+        '.claude/agents/builder-python.md',
+        '.claude/agents/builder.md',
+        '.claude/agents/reviewer.md',
+        '.farna/lock.json',
+      ]);
+      expect(formatGenerate(refused)).toContain('refused by --strict');
+
+      // The same warnings are a report without --strict, and the run writes.
+      const lenient = await runGenerate(
+        { cwd: warned.root, dryRun: false },
+        new FakeRenderTarget(),
+      );
+      expect(lenient.warnings.length).toBe(refused.warnings.length);
+      expect(lenient.strict.failed).toBe(false);
+      expect(lenient.ok).toBe(true);
+
+      const cleanResult = await runGenerate(
+        { cwd: clean.root, dryRun: false, strict: true },
+        new FakeRenderTarget(),
+      );
+      expect(cleanResult.warnings).toHaveLength(0);
+      expect(cleanResult.strict).toEqual({ enabled: true, failed: false, warningCount: 0 });
+      expect(cleanResult.ok).toBe(true);
+    } finally {
+      await warned.cleanup();
+      await clean.cleanup();
+    }
+  });
+
   it('produces identical bytes in two independent roots', async () => {
     const first = await createTempRepo();
     const second = await createTempRepo();

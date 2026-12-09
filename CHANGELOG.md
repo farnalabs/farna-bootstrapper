@@ -8,6 +8,14 @@ release may contain a breaking change; every change of that kind is listed under
 
 ## [Unreleased]
 
+### Added
+
+- **`--strict` on `doctor`, `generate` and `check`.** When the source produces any warning, the
+  command still prints the warnings and its report but exits `1`. `generate --strict` fails closed
+  before the first byte, so a warning leaves no file written and no partial tree; `doctor` and
+  `check` report and exit `1`. The warning set, the rendered bytes and every severity are unchanged,
+  and `--json` carries the warnings with the strict outcome (`enabled`, `failed`, `warningCount`).
+
 ### Fixed
 
 - **Nested native `AGENTS.md` pinned to LF.** `init` now merges `**/AGENTS.md text eol=lf` into the

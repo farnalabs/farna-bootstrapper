@@ -147,6 +147,7 @@ Four complete, test-backed source trees live in [`examples/`](examples/). Each h
 | `--dry-run` | `generate` | Print the plan and write nothing; `would-write` and `unchanged` are counted separately. |
 | `--adopt` | `generate` | Take ownership of existing planned output; required when the lockfile is missing. |
 | `--persona <id>` | `generate`, `check` | Run profile mode as that persona on every configured target that supports it; wins over `targets.<target>.active`. |
+| `--strict` | `doctor`, `generate`, `check` | Treat any warning as a failure: exit `1`, and `generate` writes nothing (fail closed before the first byte). Warnings are still printed, the rendered bytes are unchanged, and the `--json` object carries the warnings and the strict outcome. |
 
 `--json` is placed after the command (`farna-bootstrapper generate --json`). A success is one object
 on stdout and nothing on stderr; a typed failure is one object on stdout and its human diagnostic on
@@ -154,7 +155,7 @@ stderr. Every object carries `schemaVersion`, `command`, `ok` and `exitCode`.
 
 | Exit | Meaning | Codes |
 |---|---|---|
-| `0` | success; warnings are allowed | — |
+| `0` | success; warnings are allowed unless `--strict` is passed | — |
 | `1` | invalid input, an unsafe path, or drift | `F001_INVALID_CONFIG`, `F002_SECRET_LITERAL`, `F003_PATH_UNSAFE`, `F007_DRIFT` |
 | `2` | a conflict between declarations | `F005_CONFLICT` |
 | `3` | a requested capability is refused | `F011_PERMISSION_UNMAPPED` |

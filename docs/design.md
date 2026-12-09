@@ -290,7 +290,10 @@ ambient config cannot change the result.
 
 A warning is a report, not a failure: it never changes what is rendered, and a run that emits one still
 exits `0` unless it records a refusal (a typed error, not a warning). The severity is part of the
-code's definition, never set by a flag.
+code's definition, never set by a flag. Passing `--strict` to `doctor`, `generate` or `check` makes
+any warning a failure: the command still prints the warnings and the report, exits `1`, and
+`generate --strict` writes nothing (fail closed before the first byte, so no partial tree is left
+behind). The rendered bytes never change.
 
 | Code | What it reports |
 |---|---|
@@ -328,5 +331,5 @@ Deliberately not shipped in this release:
 - the full 81-target capability matrix (the generated page carries the three measured rows and lists the
   unmeasured renderer ids without a capability claim);
 - model resources, task tags, persona knowledge or retrieval;
-- `patch` and `replaceWith` on a resource reference, `--strict`, `--accept-config` gating, and
+- `patch` and `replaceWith` on a resource reference, `--accept-config` gating, and
   `.farna/local.jsonc`.

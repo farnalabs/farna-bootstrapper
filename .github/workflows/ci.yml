@@ -70,9 +70,10 @@ jobs:
       # `.farna/lock.json` are generated from `.farna/` and committed. `check`
       # re-renders into a temporary directory and compares, so a source edit
       # that was never regenerated, or a hand-edited generated file, fails here
-      # instead of merging green.
+      # instead of merging green. `--strict` also proves this source produces no
+      # warning: any warning fails the gate rather than passing as a report.
       - name: Check the committed agent configuration
-        run: node dist/cli/main.js check
+        run: node dist/cli/main.js check --strict
 
       - name: Test
         run: npm test -- --reporter=default --reporter=json --outputFile=vitest-report.json
@@ -156,9 +157,10 @@ jobs:
       # `.farna/lock.json` are generated from `.farna/` and committed. `check`
       # re-renders into a temporary directory and compares, so a source edit
       # that was never regenerated, or a hand-edited generated file, fails here
-      # instead of merging green.
+      # instead of merging green. `--strict` also proves this source produces no
+      # warning: any warning fails the gate rather than passing as a report.
       - name: Check the committed agent configuration
-        run: node dist/cli/main.js check
+        run: node dist/cli/main.js check --strict
 
       - name: Test
         run: npm test -- --reporter=default --reporter=json --outputFile=vitest-report.json
