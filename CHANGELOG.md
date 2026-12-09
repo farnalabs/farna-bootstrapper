@@ -21,6 +21,8 @@ release may contain a breaking change; every change of that kind is listed under
   down to whole percent. The macOS job stays on plain `npm test`, and the test-count gate is
   unchanged.
 
+## [0.5.1] - 2026-12-09
+
 ### Fixed
 
 - **Nested native `AGENTS.md` pinned to LF.** `init` now merges `**/AGENTS.md text eol=lf` into the
@@ -401,7 +403,8 @@ output still matches the source.
   runner does not grant), the POSIX mode assertions, the FIFO cases and the install-layout suite are
   skipped on Windows; CI runs them on Linux.
 
-[Unreleased]: https://github.com/farnalabs/farna-bootstrapper/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/farnalabs/farna-bootstrapper/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/farnalabs/farna-bootstrapper/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/farnalabs/farna-bootstrapper/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/farnalabs/farna-bootstrapper/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/farnalabs/farna-bootstrapper/compare/v0.2.0...v0.3.0

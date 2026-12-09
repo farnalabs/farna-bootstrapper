@@ -2,14 +2,14 @@
 
 `farna-bootstrapper` compiles named agent personas and their resources into the configuration a
 coding harness reads, and proves that the committed output still matches the source. The latest
-published release is **0.5.0** (2026-12-06).
+published release is **0.5.1** (2026-12-09).
 
 This is a pre-1.0 project. Everything below describes what exists today and what is intended next;
 it is not a promise of dates or a claim of production readiness.
 
 ## Shipped
 
-What the published 0.5.0 release does. All of it is covered by the test suite and by CI.
+What the published 0.5.1 release does. All of it is covered by the test suite and by CI.
 
 - **Five commands.** `init`, `doctor`, `report`, `generate` and `check`. `doctor` validates a source
   without rendering or writing; `report` prints the measured capability matrix and reads no source;
@@ -34,7 +34,9 @@ What the published 0.5.0 release does. All of it is covered by the test suite an
 - **Reproducible checking.** Two clean runs of the same source on one machine produce identical bytes
   and an identical lockfile, and `check` reports drift instead of repairing it silently. The same
   rules are machine-independent: the lockfile records no timestamp, hostname, absolute path, user
-  name or process id, and `.gitattributes` pins generated line endings to LF.
+  name or process id, and `.gitattributes` pins generated line endings to LF. `init` merges those
+  pins, including a `**/AGENTS.md` line, so a nested native per-directory `AGENTS.md` at any depth is
+  pinned to LF too and a CRLF checkout cannot make `check` report drift the source never declared.
 - **Multi-target rendering in one run.** A single `generate` or `check` resolves, renders and
   verifies every configured target, with a per-target lockfile entry and mode plan. `claudecode`
   combines with one OpenCode target; configuring both OpenCode majors is `F005_CONFLICT` (exit 2)
