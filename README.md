@@ -4,9 +4,8 @@
   <img src="docs/assets/farna-bootstrapper-lockup-card-light.svg" width="470" alt="Farna Bootstrapper logo">
 </p>
 
-[![CI](https://github.com/farnalabs/farna-bootstrapper/actions/workflows/ci.yml/badge.svg)](https://github.com/farnalabs/farna-bootstrapper/actions/workflows/ci.yml)
-
 <p align="center">
+  <a href="https://github.com/farnalabs/farna-bootstrapper/actions/workflows/ci.yml"><img src="https://github.com/farnalabs/farna-bootstrapper/actions/workflows/ci.yml/badge.svg" alt="CI"/></a>
   <a href="https://sonarcloud.io/dashboard?id=farnalabs_farna-bootstrapper"><img src="https://sonarcloud.io/api/project_badges/measure?project=farnalabs_farna-bootstrapper&amp;metric=coverage" alt="Coverage"/></a>
   <a href="https://sonarcloud.io/dashboard?id=farnalabs_farna-bootstrapper"><img src="https://sonarcloud.io/api/project_badges/measure?project=farnalabs_farna-bootstrapper&amp;metric=alert_status" alt="Quality Gate"/></a>
   <a href="https://sonarcloud.io/dashboard?id=farnalabs_farna-bootstrapper"><img src="https://sonarcloud.io/api/project_badges/measure?project=farnalabs_farna-bootstrapper&amp;metric=software_quality_reliability_issues" alt="Reliability Issues"/></a>
