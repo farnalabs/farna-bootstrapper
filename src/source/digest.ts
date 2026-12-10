@@ -46,7 +46,7 @@ async function listSourceFiles(
       });
     }
     if (entry.isDirectory()) {
-      await listSourceFiles(repoRoot, path, collected);
+      await listSourceFiles(repoRoot, path, collected); // NOSONAR typescript:S9382 — depth-first walk must collect in sorted order
       continue;
     }
     if (entry.isFile()) {
@@ -78,14 +78,15 @@ export async function sourceConfigDigest(repoRoot: string, config: Config): Prom
   });
   const files: string[] = [];
   for (const directory of SOURCE_DIRECTORIES) {
-    await listSourceFiles(repoRoot, directory, files);
+    await listSourceFiles(repoRoot, directory, files); // NOSONAR typescript:S9382 — sequential so the first unreadable root reports first
   }
   const entries: Array<{ path: string; sha256: string }> = [];
+  const readOptions = {
+    action: 'make the source file readable and re-run',
+    maxBytes: MANAGED_FILE_MAX_BYTES,
+  };
   for (const path of files.sort(compareCodepoints)) {
-    const bytes = await readBoundedBytes(join(repoRoot, path), path, {
-      action: 'make the source file readable and re-run',
-      maxBytes: MANAGED_FILE_MAX_BYTES,
-    });
+    const bytes = await readBoundedBytes(join(repoRoot, path), path, readOptions); // NOSONAR typescript:S9382 — sequential reads keep the first unreadable file deterministic and bound open descriptors
     entries.push({ path, sha256: sha256Hex(bytes) });
   }
   return sha256Hex(

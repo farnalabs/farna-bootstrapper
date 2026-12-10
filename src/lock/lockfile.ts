@@ -555,11 +555,9 @@ function lockEntryOf(file: RenderedFile): LockFileEntry {
   // through unchanged.
   const ownedStructured =
     file.shape === 'structured' && file.ownedKeys !== undefined && file.ownedKeys.length > 0;
-  const shape: LockEntryShape | undefined = ownedStructured
-    ? 'structured'
-    : file.shape === 'structured'
-      ? undefined
-      : file.shape;
+  const shapeAfterStructured: LockEntryShape | undefined =
+    file.shape === 'structured' ? undefined : file.shape;
+  const shape: LockEntryShape | undefined = ownedStructured ? 'structured' : shapeAfterStructured;
   return {
     path: file.path,
     sha256: ownedStructured ? (file.ownedSha256 ?? sha256Hex(file.bytes)) : sha256Hex(file.bytes),

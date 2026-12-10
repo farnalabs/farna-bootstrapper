@@ -625,7 +625,7 @@ describe('the built CLI', () => {
       const body = parseObject(json.stdout);
       expect(body).toMatchObject({ schemaVersion: 1, command: 'report', ok: true, exitCode: 0 });
       expect(Array.isArray(body['targets'])).toBe(true);
-      expect((body['targets'] as unknown[]).length).toBe(3);
+      expect(body['targets'] as unknown[]).toHaveLength(3);
 
       const human = await runCli(repo.root, ['report']);
       expect(human.code).toBe(0);

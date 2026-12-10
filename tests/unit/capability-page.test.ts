@@ -229,7 +229,7 @@ describe('the capability page generator', () => {
     for (const measured of SUPPORTED_TARGETS) {
       expect(listed).not.toContain(measured);
     }
-    expect(listed.length).toBe(rendererIds.length - SUPPORTED_TARGETS.length);
+    expect(listed).toHaveLength(rendererIds.length - SUPPORTED_TARGETS.length);
     expect(page).toContain(`This list names the renderer's ${listed.length} target ids`);
   });
 

@@ -16,7 +16,7 @@ const CLOSE = /^---[ \t]*$/m;
  * never trimmed.
  */
 export function splitFrontmatter(source: string, subject: string): Frontmatter {
-  const text = source.replace(/\r\n/g, '\n');
+  const text = source.replaceAll('\r\n', '\n');
   if (!text.startsWith(OPEN)) {
     throw invalidConfig('file must start with a "---" frontmatter block', {
       subject,
@@ -25,7 +25,7 @@ export function splitFrontmatter(source: string, subject: string): Frontmatter {
   }
   const rest = text.slice(OPEN.length);
   const match = CLOSE.exec(rest);
-  if (match === null || match.index === undefined) {
+  if (match?.index === undefined) {
     throw invalidConfig('frontmatter block is not closed', {
       subject,
       action: 'add a closing "---" line',

@@ -214,7 +214,7 @@ describe('generate with the injected renderer', () => {
         { cwd: warned.root, dryRun: false },
         new FakeRenderTarget(),
       );
-      expect(lenient.warnings.length).toBe(refused.warnings.length);
+      expect(lenient.warnings).toHaveLength(refused.warnings.length);
       expect(lenient.strict.failed).toBe(false);
       expect(lenient.ok).toBe(true);
 
