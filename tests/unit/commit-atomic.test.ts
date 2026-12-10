@@ -193,7 +193,7 @@ describe('atomic generate', () => {
           writeFile: async (path, data) => {
             // Staging writes go to `.farna-tmp-*` siblings; only the restore
             // of the first replaced managed file is made to fail.
-            if (path.endsWith('.claude/agents/builder.md')) {
+            if (path.replaceAll('\\', '/').endsWith('.claude/agents/builder.md')) {
               throw Object.assign(new Error('EACCES: permission denied, open /super/secret/path'), {
                 code: 'EACCES',
               });

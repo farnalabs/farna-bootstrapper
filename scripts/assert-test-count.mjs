@@ -31,7 +31,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 
 const MIN_TOTAL = 731;
-const MANIFEST_PATH = join('scripts', 'expected-test-files.json');
+const MANIFEST_PATH = 'scripts/expected-test-files.json';
 
 const REAL_RENDERER_SUITES = [
   { suffix: 'tests/integration/rulesync.test.ts', minimum: 4 },
