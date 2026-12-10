@@ -621,26 +621,21 @@ function resolveWorkspaceResource(
 function resolvePermissionResource(
   id: string,
   contributor: LoadedPersona,
-  byKind: ResourceMaps,
-  resources: Map<string, ResolvedResource>,
-  permissions: ResolvedPermissions,
-  target: SupportedTarget,
-  persona: LoadedPersona,
-  warnings: Warning[],
+  context: ResolveContext,
   repeated: boolean,
 ): void {
   const permission: PermissionResource =
-    byKind.permissions.get(id) ?? missingResource('permission', id, contributor);
-  if (permission.allowlist === true && isOpencodeTarget(target)) {
+    context.byKind.permissions.get(id) ?? missingResource('permission', id, contributor);
+  if (permission.allowlist === true && isOpencodeTarget(context.target)) {
     throw invalidConfig(
-      `a permission resource opts into a tool allow-list, which the ${target} target cannot express`,
+      `a permission resource opts into a tool allow-list, which the ${context.target} target cannot express`,
       {
         subject: permission.path,
-        action: `remove "allowlist" or render this persona for claudecode; ${target} permission records are a deny-list`,
+        action: `remove "allowlist" or render this persona for claudecode; ${context.target} permission records are a deny-list`,
       },
     );
   }
-  addResource(resources, {
+  addResource(context.resources, {
     kind: 'permission',
     id: permission.id,
     sha256: permissionResourceDigest(permission.tools, permission.patterns, permission.allowlist),
@@ -656,10 +651,10 @@ function resolvePermissionResource(
     patterns: permission.patterns ?? {},
     allowlist: permission.allowlist,
   };
-  mergePermission(permissions, contribution, {
-    persona: persona.id,
-    target,
-    warnings,
+  mergePermission(context.permissions, contribution, {
+    persona: context.persona.id,
+    target: context.target,
+    warnings: context.warnings,
   });
 }
 
@@ -681,17 +676,7 @@ function addReferencedResource(
   repeated: boolean,
 ): void {
   if (kind === 'permission') {
-    resolvePermissionResource(
-      id,
-      contributor,
-      context.byKind,
-      context.resources,
-      context.permissions,
-      context.target,
-      context.persona,
-      context.warnings,
-      repeated,
-    );
+    resolvePermissionResource(id, contributor, context, repeated);
     return;
   }
   addResource(context.resources, resolveWorkspaceResource(kind, id, contributor, context.byKind));

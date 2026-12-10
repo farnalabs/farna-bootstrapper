@@ -65,7 +65,7 @@ async function walk(
   } catch {
     return;
   }
-  const ordered = entries.sort((a, b) => compareCodepoints(a.name, b.name));
+  const ordered = entries.toSorted((a, b) => compareCodepoints(a.name, b.name));
   await Promise.all(
     ordered.map(async (entry) => {
       if (isOsMetadataName(entry.name)) {
