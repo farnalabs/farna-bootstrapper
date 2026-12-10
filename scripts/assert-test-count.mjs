@@ -8,7 +8,7 @@
  * 2. a real-renderer suite that did not run (those are the only tests that can
  *    detect a renderer regression);
  * 3. a silently skipped test on the platform CI runs on;
- * 4. a `test.todo`, which is collected and green but asserts nothing; and // NOSONAR javascript:S1135 — names the vitest API, not an unfinished task
+ * 4. a test left pending, which is collected and green but asserts nothing; and
  * 5. a report whose totals do not account for the whole run.
  *
  * The set of test files is pinned by `scripts/expected-test-files.json`, not by

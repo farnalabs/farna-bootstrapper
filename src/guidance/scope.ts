@@ -46,11 +46,11 @@ export function scopeEntryProblem(entry: string): string | undefined {
   if (entry.includes('\\')) {
     return 'scope entry uses a backslash; use "/" as the separator';
   }
-  const segments = entry.split('/');
-  if (segments.includes('..')) {
+  const segments = new Set(entry.split('/'));
+  if (segments.has('..')) {
     return 'scope entry contains ".." and is not root-confined';
   }
-  if (segments.includes('')) {
+  if (segments.has('')) {
     return 'scope entry contains an empty path segment';
   }
   return undefined;
