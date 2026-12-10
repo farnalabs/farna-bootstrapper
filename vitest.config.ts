@@ -9,6 +9,9 @@ export default defineConfig({
     // observe a half-written or absent `dist` and report a spurious CLI failure.
     // One file at a time costs seconds and removes the race entirely.
     fileParallelism: false,
+    // Process and filesystem work is much slower on Windows, where the slower tests
+    // overrun the 5s default. CI platforms keep the default.
+    testTimeout: process.platform === 'win32' ? 30_000 : 5_000,
     coverage: {
       // V8 is the instrumentation Vitest bundles for Node, so no extra
       // transformer runs over the sources. `text` prints the per-file table
