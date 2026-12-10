@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import { type FileHandle, open } from 'node:fs/promises';
+import { type FileHandle, lstat, open } from 'node:fs/promises';
 import { SOURCE_MAX_BYTES } from './constants.js';
 import { invalidConfig, pathUnsafe } from './errors.js';
 import { hasBom } from './json.js';
@@ -18,6 +18,22 @@ function errorCode(error: unknown): string | undefined {
   return error instanceof Error && 'code' in error && typeof error.code === 'string'
     ? error.code
     : undefined;
+}
+
+/** False when the path cannot be inspected: the open that follows reports why. */
+async function isSymbolicLink(path: string): Promise<boolean> {
+  try {
+    return (await lstat(path)).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+function symlinkRefused(subject: string) {
+  return pathUnsafe(`symlink not allowed: ${subject}`, {
+    subject,
+    action: 'replace the symbolic link with a real file',
+  });
 }
 
 export type ReadBytesOptions = {
@@ -40,16 +56,17 @@ export async function readBoundedBytes(
 ): Promise<Buffer> {
   const maxBytes = options.maxBytes ?? SOURCE_MAX_BYTES;
   const action = options.action ?? 'make the path readable and re-run';
+  // Windows has no `O_NOFOLLOW`, so the open below would follow a link there.
+  if (await isSymbolicLink(path)) {
+    throw symlinkRefused(subject);
+  }
   let handle: FileHandle;
   try {
     handle = await open(path, constants.O_RDONLY | NO_FOLLOW | NO_BLOCK);
   } catch (error) {
     const code = errorCode(error);
     if (code === 'ELOOP') {
-      throw pathUnsafe(`symlink not allowed: ${subject}`, {
-        subject,
-        action: 'replace the symbolic link with a real file',
-      });
+      throw symlinkRefused(subject);
     }
     throw invalidConfig(`cannot read ${subject} (${describeFsError(error)})`, {
       subject,
