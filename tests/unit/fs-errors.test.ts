@@ -1,4 +1,4 @@
-import { chmod, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -8,6 +8,7 @@ import { runInit } from '../../src/cli/commands/init.js';
 import { resolveSource } from '../../src/compose/resolve.js';
 import { loadConfig } from '../../src/config/load.js';
 import { MANAGED_FILE_MAX_BYTES, SOURCE_MAX_BYTES } from '../../src/core/constants.js';
+import { readBoundedBytes } from '../../src/core/fs.js';
 import { readLockfile } from '../../src/lock/lockfile.js';
 import { withStage } from '../../src/render/stage.js';
 import { loadSource } from '../../src/source/load.js';
@@ -44,6 +45,20 @@ async function withEnv(
 }
 
 describe('untyped filesystem failures become typed diagnostics', () => {
+  it('refuses to read through a symlink on every platform', async () => {
+    const root = await mkdtemp(join(await realpath(tmpdir()), 'fbs-link-'));
+    try {
+      await writeFile(join(root, 'elsewhere'), 'secret', 'utf8');
+      await symlink(join(root, 'elsewhere'), join(root, 'linked'));
+      await expect(readBoundedBytes(join(root, 'linked'), 'linked')).rejects.toMatchObject({
+        code: 'F003_PATH_UNSAFE',
+        subject: 'linked',
+      });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('names a missing temporary directory instead of throwing ENOENT', async () => {
     const base = await realpath(tmpdir());
     const missing = join(base, 'farna-bootstrapper-does-not-exist');

@@ -22,6 +22,10 @@ type JsonObject = Record<string, unknown>;
  * `readLockRecord`, which never treats a present record as absent.
  */
 function readJson(path: string): JsonObject | undefined {
+  // Windows has no `O_NOFOLLOW`, so the open below would follow a link there.
+  if (isSymbolicLink(path)) {
+    return undefined;
+  }
   let fd: number | undefined;
   try {
     fd = openSync(
