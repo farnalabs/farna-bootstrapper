@@ -8,6 +8,11 @@ release may contain a breaking change; every change of that kind is listed under
 
 ## [Unreleased]
 
+### Fixed
+
+- **A symlinked npm lock record is refused on Windows.** Windows has no `O_NOFOLLOW`, so the
+  link was followed and its integrity value trusted. It is now `F010` on every platform.
+
 ## [0.5.1] - 2026-12-09
 
 ### Added
