@@ -45,6 +45,14 @@ async function withEnv(
 }
 
 describe('untyped filesystem failures become typed diagnostics', () => {
+  it('names a missing file by its subject', async () => {
+    const missing = join(await realpath(tmpdir()), 'fbs-no-such-file');
+    await expect(readBoundedBytes(missing, 'missing')).rejects.toMatchObject({
+      code: 'F001_INVALID_CONFIG',
+      subject: 'missing',
+    });
+  });
+
   it('refuses to read through a symlink on every platform', async () => {
     const root = await mkdtemp(join(await realpath(tmpdir()), 'fbs-link-'));
     try {
