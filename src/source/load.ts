@@ -2,7 +2,6 @@ import type { Dirent } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ZodError } from 'zod';
-import type { WarningCode } from '../core/constants.js';
 import {
   COMMAND_FILE_EXT,
   COMMANDS_DIR,
@@ -24,6 +23,7 @@ import {
   SKILL_FILE_NAME,
   SKILLS_DIR,
   STRUCTURED_RESOURCE_FILE_EXT,
+  type WarningCode,
 } from '../core/constants.js';
 import { conflict, invalidConfig, pathUnsafe, secretLiteral } from '../core/errors.js';
 import { readUtf8File } from '../core/fs.js';
@@ -251,6 +251,7 @@ const SUPPORTED_RESOURCE_DIRS: readonly string[] = [
 
 async function assertSupportedResourceDirs(repoRoot: string): Promise<void> {
   const dirRelative = relative(RESOURCES_DIR);
+  const supportedList = SUPPORTED_RESOURCE_DIRS.map((dir) => `resources/${dir}/`).join(' and ');
   // Git does not track an empty directory, so a clone of a freshly initialised
   // tree has no `resources/` at all.
   const entries = await listEntries(join(repoRoot, ROOT_DIR, RESOURCES_DIR), dirRelative, {
@@ -260,13 +261,13 @@ async function assertSupportedResourceDirs(repoRoot: string): Promise<void> {
     if (!entry.isDirectory()) {
       throw invalidConfig(`a file under ${dirRelative}/ is not source`, {
         subject: `${dirRelative}/${entry.name}`,
-        action: `resource declarations live under a resource-kind directory: ${SUPPORTED_RESOURCE_DIRS.map((dir) => `resources/${dir}/`).join(' and ')}`,
+        action: `resource declarations live under a resource-kind directory: ${supportedList}`,
       });
     }
     if (!SUPPORTED_RESOURCE_DIRS.includes(entry.name)) {
       throw invalidConfig(`resource kind "${entry.name}" is not implemented in this slice`, {
         subject: `${dirRelative}/${entry.name}`,
-        action: `this slice supports resource files under ${SUPPORTED_RESOURCE_DIRS.map((dir) => `resources/${dir}/`).join(' and ')}`,
+        action: `this slice supports resource files under ${supportedList}`,
       });
     }
   }
@@ -294,9 +295,9 @@ async function loadPersonas(repoRoot: string): Promise<LoadedPersona[]> {
         action: `persona files use the ${PERSONA_FILE_EXT} extension`,
       });
     }
-    const text = await readUtf8File(join(repoRoot, ROOT_DIR, PERSONAS_DIR, name), path, {
-      action: 'make the persona file readable and re-run generate',
-    });
+    const readPath = join(repoRoot, ROOT_DIR, PERSONAS_DIR, name);
+    const readOptions = { action: 'make the persona file readable and re-run generate' };
+    const text = await readUtf8File(readPath, path, readOptions); // NOSONAR typescript:S9382 — sequential read keeps deterministic error order
     const raw = parseYamlStrict(text, { subject: path });
     let persona: PersonaDeclaration;
     try {
@@ -343,11 +344,9 @@ async function loadRules(repoRoot: string): Promise<RuleResource[]> {
         action: `rule files use the ${RULE_FILE_EXT} extension`,
       });
     }
-    const text = await readUtf8File(
-      join(repoRoot, ROOT_DIR, RESOURCES_DIR, RULES_DIR, name),
-      path,
-      { action: 'make the rule file readable and re-run generate' },
-    );
+    const readPath = join(repoRoot, ROOT_DIR, RESOURCES_DIR, RULES_DIR, name);
+    const readOptions = { action: 'make the rule file readable and re-run generate' };
+    const text = await readUtf8File(readPath, path, readOptions); // NOSONAR typescript:S9382 — sequential read keeps deterministic error order
     const frontmatter = splitFrontmatter(text, path);
     const raw = parseYamlStrict(frontmatter.text, { subject: `${path}:frontmatter` });
     let parsed: RuleFrontmatter;
@@ -382,6 +381,31 @@ async function loadRules(repoRoot: string): Promise<RuleResource[]> {
   return rules;
 }
 
+/**
+ * Register one permission in the id map. Two resources with the same
+ * `(kind, id)` but different content are F005 naming both paths, never a silent
+ * winner.
+ */
+function registerPermission(
+  byId: Map<string, PermissionResource & { contentDigest: string }>,
+  permission: PermissionResource & { contentDigest: string },
+): void {
+  const existing = byId.get(permission.id);
+  if (existing === undefined) {
+    byId.set(permission.id, permission);
+    return;
+  }
+  if (existing.contentDigest !== permission.contentDigest) {
+    throw conflict(
+      `two permission resources share the id "${permission.id}" with different content`,
+      {
+        subject: permission.path,
+        action: `the same (kind, id) also appears in ${existing.path}; give one of them a different id`,
+      },
+    );
+  }
+}
+
 async function loadPermissions(repoRoot: string): Promise<PermissionResource[]> {
   const dirRelative = relative(RESOURCES_DIR, PERMISSIONS_DIR);
   // A source tree with no permissions is valid: the directory is optional.
@@ -406,11 +430,9 @@ async function loadPermissions(repoRoot: string): Promise<PermissionResource[]> 
         action: `permission files use the ${PERMISSION_FILE_EXT} extension`,
       });
     }
-    const text = await readUtf8File(
-      join(repoRoot, ROOT_DIR, RESOURCES_DIR, PERMISSIONS_DIR, name),
-      path,
-      { action: 'make the permission file readable and re-run generate' },
-    );
+    const readPath = join(repoRoot, ROOT_DIR, RESOURCES_DIR, PERMISSIONS_DIR, name);
+    const readOptions = { action: 'make the permission file readable and re-run generate' };
+    const text = await readUtf8File(readPath, path, readOptions); // NOSONAR typescript:S9382 — sequential read keeps deterministic error order
     const raw = parseJsonc(text, { subject: path });
     let parsed: PermissionDeclaration;
     try {
@@ -434,20 +456,7 @@ async function loadPermissions(repoRoot: string): Promise<PermissionResource[]> 
       resource.patterns,
       resource.allowlist,
     );
-    const existing = byId.get(resource.id);
-    if (existing === undefined) {
-      byId.set(resource.id, { ...resource, contentDigest });
-      continue;
-    }
-    if (existing.contentDigest !== contentDigest) {
-      throw conflict(
-        `two permission resources share the id "${resource.id}" with different content`,
-        {
-          subject: path,
-          action: `the same (kind, id) also appears in ${existing.path}; give one of them a different id`,
-        },
-      );
-    }
+    registerPermission(byId, { ...resource, contentDigest });
   }
   return [...byId.values()]
     .map(({ contentDigest: _contentDigest, ...resource }) => resource)
@@ -505,11 +514,9 @@ async function loadCommands(repoRoot: string): Promise<CommandResource[]> {
         action: `command files use the ${COMMAND_FILE_EXT} extension`,
       });
     }
-    const text = await readUtf8File(
-      join(repoRoot, ROOT_DIR, RESOURCES_DIR, COMMANDS_DIR, name),
-      path,
-      { action: 'make the command file readable and re-run generate' },
-    );
+    const readPath = join(repoRoot, ROOT_DIR, RESOURCES_DIR, COMMANDS_DIR, name);
+    const readOptions = { action: 'make the command file readable and re-run generate' };
+    const text = await readUtf8File(readPath, path, readOptions); // NOSONAR typescript:S9382 — sequential read keeps deterministic error order
     const frontmatter = splitFrontmatter(text, path);
     const raw = parseYamlStrict(frontmatter.text, { subject: `${path}:frontmatter` });
     let parsed: CommandFrontmatter;
@@ -559,7 +566,7 @@ async function listSkillExtraFiles(skillRoot: string, skillRelative: string): Pr
         throw pathUnsafe(`symlink not allowed: ${subject}`, { subject });
       }
       if (entry.isDirectory()) {
-        await walk(absolute, relativePath);
+        await walk(absolute, relativePath); // NOSONAR typescript:S9382 — sequential walk keeps deterministic traversal order
         continue;
       }
       if (!entry.isFile()) {
@@ -568,11 +575,11 @@ async function listSkillExtraFiles(skillRoot: string, skillRelative: string): Pr
           action: 'a skill directory holds regular files and directories only',
         });
       }
+      const readOptions = { action: 'a skill file must be UTF-8 text; re-save it as UTF-8' };
+      const fileText = await readUtf8File(absolute, subject, readOptions); // NOSONAR typescript:S9382 — sequential read keeps deterministic order
       files.push({
         path: relativePath,
-        text: await readUtf8File(absolute, subject, {
-          action: 'a skill file must be UTF-8 text; re-save it as UTF-8',
-        }),
+        text: fileText,
       });
     }
   };
@@ -600,11 +607,11 @@ async function loadSkills(repoRoot: string): Promise<SkillResource[]> {
     const skillRoot = join(repoRoot, ROOT_DIR, RESOURCES_DIR, SKILLS_DIR, dirName);
     // The directory itself is checked before it is listed: a symlinked skill
     // directory would otherwise compile bytes from anywhere on disk.
-    await assertRealDirectory(skillRoot, skillRelative);
+    await assertRealDirectory(skillRoot, skillRelative); // NOSONAR typescript:S9382 — sequential per-skill check keeps deterministic order
     const skillPath = `${skillRelative}/${SKILL_FILE_NAME}`;
-    const text = await readUtf8File(join(skillRoot, SKILL_FILE_NAME), skillPath, {
-      action: `a skill directory must hold ${SKILL_FILE_NAME}`,
-    });
+    const skillReadPath = join(skillRoot, SKILL_FILE_NAME);
+    const readOptions = { action: `a skill directory must hold ${SKILL_FILE_NAME}` };
+    const text = await readUtf8File(skillReadPath, skillPath, readOptions); // NOSONAR typescript:S9382 — sequential read keeps deterministic order
     const frontmatter = splitFrontmatter(text, skillPath);
     const raw = parseYamlStrict(frontmatter.text, { subject: `${skillPath}:frontmatter` });
     let parsed: SkillFrontmatter;
@@ -628,7 +635,7 @@ async function loadSkills(repoRoot: string): Promise<SkillResource[]> {
         action: 'add the skill text after the closing frontmatter delimiter',
       });
     }
-    const files = await listSkillExtraFiles(skillRoot, skillRelative);
+    const files = await listSkillExtraFiles(skillRoot, skillRelative); // NOSONAR typescript:S9382 — sequential walk keeps deterministic order
     skills.push({
       kind: 'skill',
       id: parsed.id,
@@ -742,7 +749,7 @@ export function looksSecretShaped(value: string): boolean {
   return (
     value.length >= 32 &&
     /^[A-Za-z0-9_+/=-]+$/.test(value) &&
-    /[0-9]/.test(value) &&
+    /\d/.test(value) &&
     /[A-Za-z]/.test(value)
   );
 }
@@ -818,9 +825,9 @@ async function loadMcpResources(
         action: `MCP files use the ${STRUCTURED_RESOURCE_FILE_EXT} extension`,
       });
     }
-    const text = await readUtf8File(join(repoRoot, ROOT_DIR, RESOURCES_DIR, MCP_DIR, name), path, {
-      action: 'make the MCP file readable and re-run generate',
-    });
+    const readPath = join(repoRoot, ROOT_DIR, RESOURCES_DIR, MCP_DIR, name);
+    const readOptions = { action: 'make the MCP file readable and re-run generate' };
+    const text = await readUtf8File(readPath, path, readOptions); // NOSONAR typescript:S9382 — sequential read keeps deterministic order
     let parsed: McpDeclaration;
     try {
       parsed = mcpSchema.parse(parseResourceJsonc(text, path));
@@ -870,11 +877,9 @@ async function loadHooks(repoRoot: string): Promise<HookResource[]> {
         action: `hook files use the ${STRUCTURED_RESOURCE_FILE_EXT} extension`,
       });
     }
-    const text = await readUtf8File(
-      join(repoRoot, ROOT_DIR, RESOURCES_DIR, HOOKS_DIR, name),
-      path,
-      { action: 'make the hook file readable and re-run generate' },
-    );
+    const readPath = join(repoRoot, ROOT_DIR, RESOURCES_DIR, HOOKS_DIR, name);
+    const readOptions = { action: 'make the hook file readable and re-run generate' };
+    const text = await readUtf8File(readPath, path, readOptions); // NOSONAR typescript:S9382 — sequential read keeps deterministic order
     let parsed: HookDeclaration;
     try {
       parsed = hookSchema.parse(parseResourceJsonc(text, path));
@@ -910,12 +915,12 @@ async function loadHooks(repoRoot: string): Promise<HookResource[]> {
  * bytes, and a CRLF checkout must not change the emitted file.
  */
 export function normaliseGuidanceBody(body: string): string {
-  return `${body.replace(/\r\n/g, '\n').replace(/^\n+/, '').replace(/\n+$/, '')}\n`;
+  return `${body.replaceAll('\r\n', '\n').replace(/^\n+/, '').replace(/\n+$/, '')}\n`; // NOSONAR typescript:S8786 — bounded guidance body; no provably linear rewrite preserves the exact trim
 }
 
 /** Strip the punctuation a token picks up in prose, so the detector sees the token itself. */
 function guidanceToken(candidate: string): string {
-  return candidate.replace(/^[`"'([{<]+/, '').replace(/[`"'\])}>.,;:!?]+$/, '');
+  return candidate.replace(/^[`"'([{<]+/, '').replace(/[`"'\])}>.,;:!?]+$/, ''); // NOSONAR typescript:S8786 — bounded to one prose token; a linear rewrite would change matching
 }
 
 /**
@@ -1014,11 +1019,9 @@ async function loadGuidance(repoRoot: string): Promise<GuidanceResource[]> {
     const name = entry.name;
     const path = `${dirRelative}/${name}`;
     assertGuidanceEntry(entry, path);
-    const text = await readUtf8File(
-      join(repoRoot, ROOT_DIR, RESOURCES_DIR, GUIDANCE_DIR, name),
-      path,
-      { action: 'make the guidance file readable and re-run generate' },
-    );
+    const readPath = join(repoRoot, ROOT_DIR, RESOURCES_DIR, GUIDANCE_DIR, name);
+    const readOptions = { action: 'make the guidance file readable and re-run generate' };
+    const text = await readUtf8File(readPath, path, readOptions); // NOSONAR typescript:S9382 — sequential read keeps deterministic order
     guidance.push(parseGuidanceEntry(text, path, name));
   }
   const deduped = dedupeById('guidance', guidance);
