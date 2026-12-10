@@ -75,6 +75,18 @@ export function normaliseRegionBody(body: string): string {
   return body === '' || body.endsWith('\n') ? body : `${body}\n`;
 }
 
+/**
+ * The bytes inserted between an existing file's text and an appended region
+ * block: nothing for an empty file, one newline when the text already ends in a
+ * newline, and a blank-line-separating pair otherwise.
+ */
+function regionSeparator(text: string): string {
+  if (text.length === 0) {
+    return '';
+  }
+  return text.endsWith('\n') ? '\n' : '\n\n';
+}
+
 /** A line of the scanned text, with the offsets the body range is built from. */
 type Line = {
   number: number;
@@ -179,6 +191,56 @@ export type ParsedRegionFile = {
   regions: RegionSpan[];
 };
 
+/** A region whose begin marker has been seen but whose end marker has not. */
+type OpenRegion = {
+  id: string;
+  beginLine: number;
+  beginStart: number;
+  bodyStart: number;
+};
+
+/** The mutable scan state threaded through the per-line marker handlers. */
+type ParseState = {
+  regions: RegionSpan[];
+  open: OpenRegion | undefined;
+};
+
+function beginRegion(state: ParseState, marker: Marker, line: Line, subject: string): void {
+  if (state.open !== undefined) {
+    throw nestedRegion(subject, marker, line.number, state.open.id, state.open.beginLine);
+  }
+  const duplicate = state.regions.find((region) => region.id === marker.id);
+  if (duplicate !== undefined) {
+    throw duplicateRegion(subject, marker, line.number, duplicate.beginLine);
+  }
+  state.open = {
+    id: marker.id,
+    beginLine: line.number,
+    beginStart: line.start,
+    bodyStart: line.next,
+  };
+}
+
+function endRegion(state: ParseState, marker: Marker, line: Line, subject: string): void {
+  const open = state.open;
+  if (open === undefined) {
+    throw unmatchedEnd(subject, marker, line.number);
+  }
+  if (open.id !== marker.id) {
+    throw mismatchedEnd(subject, marker, line.number, open.id, open.beginLine);
+  }
+  state.regions.push({
+    id: open.id,
+    beginLine: open.beginLine,
+    endLine: line.number,
+    start: open.beginStart,
+    end: line.next,
+    bodyStart: open.bodyStart,
+    bodyEnd: line.start,
+  });
+  state.open = undefined;
+}
+
 function nestedRegion(
   subject: string,
   marker: Marker,
@@ -271,8 +333,7 @@ export function parseRegionText(source: string, subject: string): ParsedRegionFi
   const bom = source.startsWith(BOM) ? BOM : '';
   const text = bom === '' ? source : source.slice(1);
   assertLfLineEndings(text, subject);
-  const regions: RegionSpan[] = [];
-  let open: { id: string; beginLine: number; beginStart: number; bodyStart: number } | undefined;
+  const state: ParseState = { regions: [], open: undefined };
   for (const line of splitLines(text)) {
     if (!line.content.includes(REGION_MARKER_PREFIX)) {
       continue;
@@ -282,42 +343,15 @@ export function parseRegionText(source: string, subject: string): ParsedRegionFi
       throw malformedMarker(subject, line.number);
     }
     if (marker.kind === 'begin') {
-      if (open !== undefined) {
-        throw nestedRegion(subject, marker, line.number, open.id, open.beginLine);
-      }
-      const duplicate = regions.find((region) => region.id === marker.id);
-      if (duplicate !== undefined) {
-        throw duplicateRegion(subject, marker, line.number, duplicate.beginLine);
-      }
-      open = {
-        id: marker.id,
-        beginLine: line.number,
-        beginStart: line.start,
-        bodyStart: line.next,
-      };
-      continue;
+      beginRegion(state, marker, line, subject);
+    } else {
+      endRegion(state, marker, line, subject);
     }
-    if (open === undefined) {
-      throw unmatchedEnd(subject, marker, line.number);
-    }
-    if (open.id !== marker.id) {
-      throw mismatchedEnd(subject, marker, line.number, open.id, open.beginLine);
-    }
-    regions.push({
-      id: open.id,
-      beginLine: open.beginLine,
-      endLine: line.number,
-      start: open.beginStart,
-      end: line.next,
-      bodyStart: open.bodyStart,
-      bodyEnd: line.start,
-    });
-    open = undefined;
   }
-  if (open !== undefined) {
-    throw unmatchedBegin(subject, open.id, open.beginLine);
+  if (state.open !== undefined) {
+    throw unmatchedBegin(subject, state.open.id, state.open.beginLine);
   }
-  return { bom, text, regions };
+  return { bom, text, regions: state.regions };
 }
 
 /**
@@ -452,7 +486,7 @@ export function mergeRegionText(
   if (!options.adopt) {
     throw unrecordedRegion(subject, regionId, body);
   }
-  const separator = parsed.text.length === 0 ? '' : parsed.text.endsWith('\n') ? '\n' : '\n\n';
+  const separator = regionSeparator(parsed.text);
   return `${parsed.bom}${parsed.text}${separator}${regionBlock(regionId, body)}`;
 }
 

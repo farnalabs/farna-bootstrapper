@@ -147,16 +147,16 @@ async function acquire(path: string, staleMs: number): Promise<void> {
   await reclaim(path);
   try {
     await mkdir(path, { mode: 0o755 });
-  } catch (retry) {
-    if (errorCode(retry) === 'EEXIST') {
-      throw heldError('wait for it to finish and re-run generate', retry);
+  } catch (error_) {
+    if (errorCode(error_) === 'EEXIST') {
+      throw heldError('wait for it to finish and re-run generate', error_);
     }
     throw invalidConfig(
-      `cannot create the generate lock (${errorCode(retry) ?? 'unknown error'})`,
+      `cannot create the generate lock (${errorCode(error_) ?? 'unknown error'})`,
       {
         subject: GENERATE_LOCK_PATH,
         action: 'make .farna writable and re-run generate',
-        cause: retry,
+        cause: error_,
       },
     );
   }

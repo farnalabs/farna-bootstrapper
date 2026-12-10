@@ -1,3 +1,4 @@
+import type { Stats } from 'node:fs';
 import { chmod, mkdir, rename, rm, rmdir, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, posix } from 'node:path';
 import { MANAGED_FILE_MAX_BYTES, OUTPUT_DIR_MODE, OUTPUT_FILE_MODE } from '../core/constants.js';
@@ -137,13 +138,10 @@ async function removeTemporaryFiles(
   staged: readonly StagedFile[],
   operations: CommitOperations,
 ): Promise<void> {
-  for (const item of staged) {
-    try {
-      await operations.remove(item.temporary);
-    } catch {
-      // A leftover temp file is harmless and never a managed path.
-    }
-  }
+  // The removals are independent: their order does not affect the final state,
+  // and a leftover temp file is harmless and never a managed path, so one failed
+  // removal must never stop the rest.
+  await Promise.all(staged.map((item) => operations.remove(item.temporary).catch(() => undefined)));
 }
 
 /**
@@ -158,38 +156,52 @@ async function removeTemporaryFiles(
  * clean tree. A rename failure restores the files this call already replaced and
  * reports any file it could not restore by name.
  */
-export async function commitFiles(
+async function planFiles(
   repoRoot: string,
-  files: Array<{ path: string; bytes: string }>,
-  overrides: Partial<CommitOperations> = {},
-): Promise<CommitResult> {
-  const operations: CommitOperations = { ...defaultOperations, ...overrides };
-  const planned: PlannedFile[] = [];
-  for (const file of files) {
-    planned.push({ ...(await inspectManagedTarget(repoRoot, file.path)), bytes: file.bytes });
-  }
+  files: ReadonlyArray<{ path: string; bytes: string }>,
+): Promise<PlannedFile[]> {
+  // The preflight reads are independent, and `Promise.all` preserves the input
+  // order, so the plan is identical to a sequential pass.
+  return Promise.all(
+    files.map(async (file) => ({
+      ...(await inspectManagedTarget(repoRoot, file.path)),
+      bytes: file.bytes,
+    })),
+  );
+}
 
-  // Sweep our own namespace in every managed directory. Only directories the
-  // plan already validated are touched, and only names matching this tool's
-  // staging shape.
-  const stagingDirectories = new Map<string, string>();
+/**
+ * Sweep this tool's staging namespace in every managed directory. Only
+ * directories the plan already validated are touched, and only names matching
+ * the staging shape, so the sweep never reaches a path the plan did not own.
+ */
+async function sweepStagingDirectories(planned: readonly PlannedFile[]): Promise<void> {
+  const directories = new Set<string>();
   for (const item of planned) {
-    stagingDirectories.set(dirname(item.target), posix.dirname(item.path));
+    directories.add(dirname(item.target));
   }
-  for (const directory of stagingDirectories.keys()) {
-    await sweepStaging(directory);
-  }
+  await Promise.all([...directories].map((directory) => sweepStaging(directory)));
+}
 
-  const statuses: CommitResult['statuses'] = planned.map((item) => ({
+function statusesFor(planned: readonly PlannedFile[]): CommitResult['statuses'] {
+  return planned.map((item) => ({
     path: item.path,
     status:
       item.existing?.equals(Buffer.from(item.bytes, 'utf8')) === true ? 'unchanged' : 'written',
   }));
-  const writes = planned.filter(
-    (item) => item.existing === undefined || !item.existing.equals(Buffer.from(item.bytes, 'utf8')),
-  );
+}
 
-  const staged: StagedFile[] = [];
+function isWrite(item: PlannedFile): boolean {
+  return item.existing === undefined || !item.existing.equals(Buffer.from(item.bytes, 'utf8'));
+}
+
+/** The two closures that create and later unwind the directories a commit made. */
+type RollbackTracker = {
+  ensureDirectory: (directory: string, subject: string) => Promise<void>;
+  removeCreatedDirectories: () => Promise<string[]>;
+};
+
+function createRollbackTracker(operations: CommitOperations): RollbackTracker {
   const createdDirectories: CreatedDirectory[] = [];
 
   const ensureDirectory = async (directory: string, subject: string): Promise<void> => {
@@ -212,10 +224,12 @@ export async function commitFiles(
     // directory that is now present is success, never a failure to roll back.
     for (const level of [...missing].reverse()) {
       try {
-        await operations.mkdir(level);
+        await operations.mkdir(level); // NOSONAR typescript:S9382 — levels are created parent-first and each success is recorded for reverse-order rollback
       } catch (error) {
-        const stats =
-          describeFsError(error) === 'EEXIST' ? await lstatOrUndefined(level, subject) : undefined;
+        let stats: Stats | undefined;
+        if (describeFsError(error) === 'EEXIST') {
+          stats = await lstatOrUndefined(level, subject); // NOSONAR typescript:S9382 — an EEXIST must be re-checked in the same ordered pass before it counts as success
+        }
         if (stats?.isDirectory() !== true) {
           throw error;
         }
@@ -229,7 +243,7 @@ export async function commitFiles(
     const failed: string[] = [];
     for (const directory of [...createdDirectories].sort((a, b) => b.path.length - a.path.length)) {
       try {
-        await operations.removeDirectory(directory.path);
+        await operations.removeDirectory(directory.path); // NOSONAR typescript:S9382 — directories are removed deepest-first because a parent cannot be removed while a child exists
       } catch {
         // A non-empty directory means something other than generate wrote to
         // it; name it rather than claiming the tree is clean.
@@ -239,34 +253,121 @@ export async function commitFiles(
     return failed;
   };
 
+  return { ensureDirectory, removeCreatedDirectories };
+}
+
+function stageOutcome(leftBehind: readonly string[]): string {
+  return leftBehind.length === 0
+    ? 'nothing was written'
+    : `no managed file was written, but these directories could not be removed: ${leftBehind.join(', ')}`;
+}
+
+function stageAction(leftBehind: readonly string[]): string {
+  return leftBehind.length === 0
+    ? 'fix the filesystem and re-run generate'
+    : 'remove the named directories and re-run generate';
+}
+
+async function stageWrites(
+  writes: readonly PlannedFile[],
+  operations: CommitOperations,
+  tracker: RollbackTracker,
+): Promise<StagedFile[]> {
+  const staged: StagedFile[] = [];
   let stagingPath = writes[0]?.path ?? '';
   try {
     for (const item of writes) {
       stagingPath = item.path;
-      await ensureDirectory(dirname(item.target), posix.dirname(item.path));
+      await tracker.ensureDirectory(dirname(item.target), posix.dirname(item.path)); // NOSONAR typescript:S9382 — staged in plan order so a failure names a deterministic path and every temporary is tracked for rollback
       const temporary = join(dirname(item.target), stagingName(item.target));
       // Record before writing, so a write that creates then fails is still
       // removed by the catch below.
       staged.push({ ...item, temporary });
-      await operations.writeFile(temporary, item.bytes);
+      await operations.writeFile(temporary, item.bytes); // NOSONAR typescript:S9382 — staged in plan order for deterministic output and rollback
     }
   } catch (error) {
     await removeTemporaryFiles(staged, operations);
-    const leftBehind = await removeCreatedDirectories();
-    const outcome =
-      leftBehind.length === 0
-        ? 'nothing was written'
-        : `no managed file was written, but these directories could not be removed: ${leftBehind.join(', ')}`;
-    throw writeFailed(`cannot stage ${stagingPath}; ${outcome}`, {
+    const leftBehind = await tracker.removeCreatedDirectories();
+    throw writeFailed(`cannot stage ${stagingPath}; ${stageOutcome(leftBehind)}`, {
       subject: stagingPath,
-      action:
-        leftBehind.length === 0
-          ? 'fix the filesystem and re-run generate'
-          : 'remove the named directories and re-run generate',
+      action: stageAction(leftBehind),
       cause: error,
     });
   }
+  return staged;
+}
 
+function renameOutcome(
+  restoreFailures: readonly string[],
+  changedByAnotherWriter: readonly string[],
+  replaced: readonly StagedFile[],
+): string {
+  if (restoreFailures.length > 0) {
+    return `${restoreFailures.length} earlier file(s) could NOT be restored: ${restoreFailures.join(', ')}`;
+  }
+  if (changedByAnotherWriter.length > 0) {
+    return `earlier files were left as another writer left them: ${changedByAnotherWriter.join(', ')}`;
+  }
+  if (replaced.length > 0) {
+    return 'earlier files were restored';
+  }
+  return 'no earlier file was replaced';
+}
+
+function renameAction(restoreFailures: readonly string[]): string {
+  return restoreFailures.length > 0
+    ? `inspect and re-run generate; restore failed for ${restoreFailures.join(', ')}`
+    : 're-run generate after fixing the filesystem';
+}
+
+function directoriesSuffix(leftBehind: readonly string[]): string {
+  return leftBehind.length === 0
+    ? ''
+    : `; these directories could not be removed: ${leftBehind.join(', ')}`;
+}
+
+async function restoreReplaced(
+  replaced: readonly StagedFile[],
+  operations: CommitOperations,
+  restoreFailures: string[],
+  changedByAnotherWriter: string[],
+): Promise<void> {
+  const readOptions = {
+    action: 'make the managed file readable and re-run generate',
+    maxBytes: MANAGED_FILE_MAX_BYTES,
+  };
+  for (const item of [...replaced].reverse()) {
+    try {
+      // Re-check the target before restoring it. Another process may have
+      // written its own (newer) bytes since this call renamed: overwriting
+      // them would undo a concurrent winner. Only restore a file that still
+      // holds exactly the bytes this call put there; a missing target needs
+      // no restore.
+      const stats = await lstatOrUndefined(item.target, item.path); // NOSONAR typescript:S9382 — files are restored in reverse order so the replaced set unwinds exactly as it was applied
+      if (stats === undefined) {
+        continue;
+      }
+      const current = await readBoundedBytes(item.target, item.path, readOptions); // NOSONAR typescript:S9382 — the reverse-order restore must read each target before deciding whether to restore it
+      if (!current.equals(Buffer.from(item.bytes, 'utf8'))) {
+        changedByAnotherWriter.push(item.path);
+        continue;
+      }
+      if (item.existing === undefined) {
+        await operations.remove(item.target); // NOSONAR typescript:S9382 — the reverse-order restore unwinds the replaced set one file at a time
+      } else {
+        await operations.writeFile(item.target, item.existing); // NOSONAR typescript:S9382 — the reverse-order restore unwinds the replaced set one file at a time
+      }
+    } catch (restoreError) {
+      restoreFailures.push(`${item.path} (${describeFsError(restoreError)})`);
+    }
+  }
+}
+
+async function commitStaged(
+  staged: readonly StagedFile[],
+  operations: CommitOperations,
+  tracker: RollbackTracker,
+): Promise<void> {
   const replaced: StagedFile[] = [];
   const restoreFailures: string[] = [];
   const changedByAnotherWriter: string[] = [];
@@ -274,7 +375,7 @@ export async function commitFiles(
   try {
     for (const item of staged) {
       renamePath = item.path;
-      await operations.rename(item.temporary, item.target);
+      await operations.rename(item.temporary, item.target); // NOSONAR typescript:S9382 — renames are applied in plan order; a partial failure restores exactly the files already replaced, in reverse
       replaced.push(item);
     }
   } catch (error) {
@@ -282,57 +383,31 @@ export async function commitFiles(
       staged.filter((item) => !replaced.includes(item)),
       operations,
     );
-    for (const item of [...replaced].reverse()) {
-      try {
-        // Re-check the target before restoring it. Another process may have
-        // written its own (newer) bytes since this call renamed: overwriting
-        // them would undo a concurrent winner. Only restore a file that still
-        // holds exactly the bytes this call put there; a missing target needs
-        // no restore.
-        const stats = await lstatOrUndefined(item.target, item.path);
-        if (stats === undefined) {
-          continue;
-        }
-        const current = await readBoundedBytes(item.target, item.path, {
-          action: 'make the managed file readable and re-run generate',
-          maxBytes: MANAGED_FILE_MAX_BYTES,
-        });
-        if (!current.equals(Buffer.from(item.bytes, 'utf8'))) {
-          changedByAnotherWriter.push(item.path);
-          continue;
-        }
-        if (item.existing === undefined) {
-          await operations.remove(item.target);
-        } else {
-          await operations.writeFile(item.target, item.existing);
-        }
-      } catch (restoreError) {
-        restoreFailures.push(`${item.path} (${describeFsError(restoreError)})`);
-      }
-    }
-    const leftBehind = await removeCreatedDirectories();
-
-    const outcome =
-      restoreFailures.length > 0
-        ? `${restoreFailures.length} earlier file(s) could NOT be restored: ${restoreFailures.join(', ')}`
-        : changedByAnotherWriter.length > 0
-          ? `earlier files were left as another writer left them: ${changedByAnotherWriter.join(', ')}`
-          : replaced.length > 0
-            ? 'earlier files were restored'
-            : 'no earlier file was replaced';
-    const directories =
-      leftBehind.length === 0
-        ? ''
-        : `; these directories could not be removed: ${leftBehind.join(', ')}`;
-    throw writeFailed(`cannot write ${renamePath}; ${outcome}${directories}`, {
-      subject: renamePath,
-      action:
-        restoreFailures.length > 0
-          ? `inspect and re-run generate; restore failed for ${restoreFailures.join(', ')}`
-          : 're-run generate after fixing the filesystem',
-      cause: error,
-    });
+    await restoreReplaced(replaced, operations, restoreFailures, changedByAnotherWriter);
+    const leftBehind = await tracker.removeCreatedDirectories();
+    throw writeFailed(
+      `cannot write ${renamePath}; ${renameOutcome(restoreFailures, changedByAnotherWriter, replaced)}${directoriesSuffix(leftBehind)}`,
+      {
+        subject: renamePath,
+        action: renameAction(restoreFailures),
+        cause: error,
+      },
+    );
   }
+}
 
+export async function commitFiles(
+  repoRoot: string,
+  files: Array<{ path: string; bytes: string }>,
+  overrides: Partial<CommitOperations> = {},
+): Promise<CommitResult> {
+  const operations: CommitOperations = { ...defaultOperations, ...overrides };
+  const planned = await planFiles(repoRoot, files);
+  await sweepStagingDirectories(planned);
+  const statuses = statusesFor(planned);
+  const writes = planned.filter(isWrite);
+  const tracker = createRollbackTracker(operations);
+  const staged = await stageWrites(writes, operations, tracker);
+  await commitStaged(staged, operations, tracker);
   return { statuses };
 }
