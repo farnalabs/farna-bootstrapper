@@ -42,22 +42,29 @@ function sync<T>(run: () => T): Promise<T> {
 }
 
 describe('source/frontmatter', () => {
-  it('splits a well-formed block and keeps the body byte for byte', () => {
-    const split = splitFrontmatter('---\nkind: rule\n---\n\nbody line\n', 'rules/a.md');
-    expect(split.text).toBe('kind: rule\n');
-    expect(split.body).toBe('\nbody line\n');
-  });
-
-  it('normalises CRLF before locating the delimiters', () => {
-    const split = splitFrontmatter('---\r\nkind: rule\r\n---\r\nbody\r\n', 'rules/a.md');
-    expect(split.text).toBe('kind: rule\n');
-    expect(split.body).toBe('body\n');
-  });
-
-  it('returns an empty body when the closing delimiter ends the file', () => {
-    const split = splitFrontmatter('---\nkind: rule\n---', 'rules/a.md');
-    expect(split.text).toBe('kind: rule\n');
-    expect(split.body).toBe('');
+  it.each([
+    {
+      title: 'splits a well-formed block and keeps the body byte for byte',
+      input: '---\nkind: rule\n---\n\nbody line\n',
+      text: 'kind: rule\n',
+      body: '\nbody line\n',
+    },
+    {
+      title: 'normalises CRLF before locating the delimiters',
+      input: '---\r\nkind: rule\r\n---\r\nbody\r\n',
+      text: 'kind: rule\n',
+      body: 'body\n',
+    },
+    {
+      title: 'returns an empty body when the closing delimiter ends the file',
+      input: '---\nkind: rule\n---',
+      text: 'kind: rule\n',
+      body: '',
+    },
+  ])('$title', ({ input, text, body }) => {
+    const split = splitFrontmatter(input, 'rules/a.md');
+    expect(split.text).toBe(text);
+    expect(split.body).toBe(body);
   });
 
   it('refuses a file whose first bytes are not the opening delimiter', async () => {
