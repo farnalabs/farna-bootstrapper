@@ -152,8 +152,7 @@ function assertField(
   const actualArray = stringArray(actual);
   const expectedArray = [...expected].sort(compareCodepoints);
   if (
-    actualArray === undefined ||
-    actualArray.length !== expectedArray.length ||
+    actualArray?.length !== expectedArray.length ||
     actualArray.some((entry, index) => entry !== expectedArray[index])
   ) {
     throw declaredNotEmitted(
@@ -460,33 +459,40 @@ function expectedTemplateEnvReference(
  * keys it directly under `mcp`, so the same expected map is wrapped differently
  * by the caller.
  */
+function expectedOpencodeServer(
+  resource: ResolvedSource['mcp'][number],
+  target: OpencodeTarget,
+): ExpectedMcpServer {
+  const enabled = target === 'opencodev1' ? { enabled: true } : {};
+  if (resource.server.type === 'stdio') {
+    const env =
+      resource.server.env === undefined ? undefined : expectedEnvReference(resource.server.env);
+    return {
+      type: 'local',
+      command: [resource.server.command, ...(resource.server.args ?? [])],
+      ...enabled,
+      ...(env === undefined ? {} : { environment: env }),
+    };
+  }
+  const headers =
+    resource.server.headers === undefined
+      ? undefined
+      : expectedEnvReference(resource.server.headers);
+  return {
+    type: 'remote',
+    url: resource.server.url,
+    ...enabled,
+    ...(headers === undefined ? {} : { headers }),
+  };
+}
+
 function expectedOpencodeMcpServers(
   source: ResolvedSource,
   target: OpencodeTarget,
 ): Record<string, ExpectedMcpServer> {
   const servers: Record<string, ExpectedMcpServer> = {};
   for (const resource of source.mcp) {
-    if (resource.server.type === 'stdio') {
-      const env =
-        resource.server.env === undefined ? undefined : expectedEnvReference(resource.server.env);
-      servers[resource.id] = {
-        type: 'local',
-        command: [resource.server.command, ...(resource.server.args ?? [])],
-        ...(target === 'opencodev1' ? { enabled: true } : {}),
-        ...(env === undefined ? {} : { environment: env }),
-      };
-      continue;
-    }
-    const headers =
-      resource.server.headers === undefined
-        ? undefined
-        : expectedEnvReference(resource.server.headers);
-    servers[resource.id] = {
-      type: 'remote',
-      url: resource.server.url,
-      ...(target === 'opencodev1' ? { enabled: true } : {}),
-      ...(headers === undefined ? {} : { headers }),
-    };
+    servers[resource.id] = expectedOpencodeServer(resource, target);
   }
   return servers;
 }
@@ -497,31 +503,34 @@ function expectedOpencodeMcpServers(
  * `env` map; `http` keeps its `url` and `headers`; and the canonical `${NAME}`
  * reference is carried verbatim rather than rewritten to `{env:NAME}`.
  */
+function expectedClaudeServer(resource: ResolvedSource['mcp'][number]): ExpectedMcpServer {
+  if (resource.server.type === 'stdio') {
+    const env =
+      resource.server.env === undefined
+        ? undefined
+        : expectedTemplateEnvReference(resource.server.env);
+    return {
+      type: 'stdio',
+      command: resource.server.command,
+      ...(resource.server.args === undefined ? {} : { args: resource.server.args }),
+      ...(env === undefined ? {} : { env }),
+    };
+  }
+  const headers =
+    resource.server.headers === undefined
+      ? undefined
+      : expectedTemplateEnvReference(resource.server.headers);
+  return {
+    type: 'http',
+    url: resource.server.url,
+    ...(headers === undefined ? {} : { headers }),
+  };
+}
+
 function expectedClaudeMcpServers(source: ResolvedSource): Record<string, ExpectedMcpServer> {
   const servers: Record<string, ExpectedMcpServer> = {};
   for (const resource of source.mcp) {
-    if (resource.server.type === 'stdio') {
-      const env =
-        resource.server.env === undefined
-          ? undefined
-          : expectedTemplateEnvReference(resource.server.env);
-      servers[resource.id] = {
-        type: 'stdio',
-        command: resource.server.command,
-        ...(resource.server.args === undefined ? {} : { args: resource.server.args }),
-        ...(env === undefined ? {} : { env }),
-      };
-      continue;
-    }
-    const headers =
-      resource.server.headers === undefined
-        ? undefined
-        : expectedTemplateEnvReference(resource.server.headers);
-    servers[resource.id] = {
-      type: 'http',
-      url: resource.server.url,
-      ...(headers === undefined ? {} : { headers }),
-    };
+    servers[resource.id] = expectedClaudeServer(resource);
   }
   return servers;
 }
@@ -578,7 +587,7 @@ async function verifySkill(
   }
   for (const file of skill.files) {
     const path = `${dir}/${file.path}`;
-    const actual = await readManagedFile(join(outputRoot, dir, ...file.path.split('/')), path);
+    const actual = await readManagedFile(join(outputRoot, dir, ...file.path.split('/')), path); // NOSONAR typescript:S9382 — sequential reads keep the first mismatching file in declared order the deterministic failure
     if (actual !== file.text) {
       throw declaredNotEmitted(`skill file "${path}" differs from the declared bytes`, {
         subject: path,
@@ -736,7 +745,7 @@ function opencodeHookToolNames(target: OpencodeTarget): Readonly<Record<string, 
  * and character classes are skipped, and a name is only a name at a word
  * boundary (or after an escaped word character).
  */
-const MATCHER_TOKEN_PATTERN = /\\.|\[(?:\\.|[^\]\\])*\]|(?<=^|[^\w\\]|\\\w)[A-Za-z_]\w*(?!\w)/gs;
+const MATCHER_TOKEN_PATTERN = /\\.|\[(?:\\.|[^\]\\])*\]|(?<=^|[^\w\\]|\\\w)[A-Za-z_]\w*(?!\w)/gs; // NOSONAR typescript:S8786 — matchers are short trusted source strings; the alternation's branches are disjoint so the scan is linear in practice
 
 /** A token that is a whole name, not an escape or a character class. */
 function isMatcherName(token: string): boolean {
@@ -751,7 +760,7 @@ function replaceMatcherNames(matcher: string, names: Readonly<Record<string, str
 }
 
 /** A matcher made only of plain names joined by `|`, which Claude Code matches as an exact list. */
-const PLAIN_TOOL_NAME_MATCHER = /^[A-Za-z0-9_]+(?:\|[A-Za-z0-9_]+)*$/;
+const PLAIN_TOOL_NAME_MATCHER = /^\w+(?:\|\w+)*$/;
 
 /**
  * The matcher rulesync emits for a declared one, measured at 43.20.1. Canonical
@@ -793,45 +802,85 @@ function emittedHookMatcher(matcher: string, target: OpencodeTarget): string {
  * previous command's end, so a matcher-less hook cannot inherit its neighbour's
  * guard.
  */
-function verifyHookPlugin(
-  source: ResolvedSource,
+type HookRegistration = { event: string; command: string; matcher?: string };
+
+/** The nearest anchor before `index`, if any. */
+function nearestHookAnchor(anchors: readonly HookAnchor[], index: number): HookAnchor | undefined {
+  let found: HookAnchor | undefined;
+  for (const anchor of anchors) {
+    if (anchor.index < index && (found === undefined || anchor.index > found.index)) {
+      found = anchor;
+    }
+  }
+  return found;
+}
+
+/** The start of the block that holds the command, never a label inside its run call. */
+function registrationStartAt(anchors: readonly HookAnchor[], index: number): number | undefined {
+  let found: HookAnchor | undefined;
+  for (const anchor of anchors) {
+    if (anchor.index >= index || !anchor.registration) {
+      continue;
+    }
+    if (found === undefined || anchor.index > found.index) {
+      found = anchor;
+    }
+  }
+  // An event-loop hook has no tool anchor; its `label:` is the block start.
+  return (found ?? nearestHookAnchor(anchors, index))?.index;
+}
+
+/** Every registration anchor of one target's hook plugin, in source order. */
+function collectHookAnchors(
   text: string,
-  subject: string,
-  target: OpencodeTarget,
   anchorPatterns: readonly HookAnchorPattern[],
-): void {
+): HookAnchor[] {
   const anchors: HookAnchor[] = [];
   for (const { pattern, event, registration } of anchorPatterns) {
     for (const match of text.matchAll(pattern)) {
       anchors.push({ index: match.index ?? 0, event: event(match), registration });
     }
   }
+  return anchors;
+}
 
-  const nearestAnchor = (index: number): HookAnchor | undefined => {
-    let found: HookAnchor | undefined;
-    for (const anchor of anchors) {
-      if (anchor.index < index && (found === undefined || anchor.index > found.index)) {
-        found = anchor;
-      }
-    }
-    return found;
-  };
-  /** The start of the block that holds the command, never a label inside its run call. */
-  const registrationStartAt = (index: number): number | undefined => {
-    let found: HookAnchor | undefined;
-    for (const anchor of anchors) {
-      if (anchor.index >= index || !anchor.registration) {
-        continue;
-      }
-      if (found === undefined || anchor.index > found.index) {
-        found = anchor;
-      }
-    }
-    // An event-loop hook has no tool anchor; its `label:` is the block start.
-    return (found ?? nearestAnchor(index))?.index;
-  };
+/** rulesync escapes a command for a template literal; undo that before comparing. */
+function parseHookCommand(raw: string, subject: string): string {
+  try {
+    // rulesync escapes the command for a template literal before embedding
+    // it, so the parsed string is the escaped form, not the source command.
+    // Undo that escaping before comparing: it is the renderer's
+    // representation of the same command, not an added or dropped instruction.
+    return unescapeTemplateLiteral(JSON.parse(raw) as string);
+  } catch {
+    throw declaredNotEmitted('hooks plugin contains an unreadable command', { subject });
+  }
+}
 
-  const registrations: Array<{ event: string; command: string; matcher?: string }> = [];
+/** The last `new RegExp(...)` matcher in a block, or `undefined` when there is none. */
+function parseHookMatcher(block: string): string | undefined {
+  const matcherMatch = /new RegExp\("((?:[^"\\]|\\.)*)"\)/g;
+  let matcher: string | undefined;
+  for (const candidate of block.matchAll(matcherMatch)) {
+    try {
+      // A matcher is embedded directly in a quoted JS string with backslashes
+      // and quotes escaped, so JSON.parse is its whole inverse: applying the
+      // template-literal unescape here too would strip one level too many
+      // from a matcher that contains a literal backslash.
+      matcher = JSON.parse(`"${candidate[1] ?? ''}"`) as string;
+    } catch {
+      matcher = undefined;
+    }
+  }
+  return matcher;
+}
+
+function parseHookRegistrations(
+  text: string,
+  anchors: readonly HookAnchor[],
+  subject: string,
+): HookRegistration[] {
+  const registrations: HookRegistration[] = [];
   const commandPattern = /command: ("(?:[^"\\]|\\.)*")/g;
   // rulesync lays a registration out as `matcher? command matcher? command ...`
   // inside one callback, so a command's matcher is the `new RegExp(...)` between
@@ -842,18 +891,8 @@ function verifyHookPlugin(
   let previousCommandEnd = -1;
   for (const match of text.matchAll(commandPattern)) {
     const index = match.index ?? 0;
-    const raw = match[1] ?? '""';
-    let command: string;
-    try {
-      // rulesync escapes the command for a template literal before embedding
-      // it, so the parsed string is the escaped form, not the source command.
-      // Undo that escaping before comparing: it is the renderer's
-      // representation of the same command, not an added or dropped instruction.
-      command = unescapeTemplateLiteral(JSON.parse(raw) as string);
-    } catch {
-      throw declaredNotEmitted('hooks plugin contains an unreadable command', { subject });
-    }
-    const registration = nearestAnchor(index);
+    const command = parseHookCommand(match[1] ?? '""', subject);
+    const registration = nearestHookAnchor(anchors, index);
     if (registration === undefined) {
       throw declaredNotEmitted(
         `hooks plugin declares command ${describe(command)} with no registration event`,
@@ -866,30 +905,24 @@ function verifyHookPlugin(
     // command it starts at the enclosing registration, never at a `label:` that
     // is an argument of this same call.
     const windowStart =
-      previousCommandEnd >= 0 ? previousCommandEnd : (registrationStartAt(index) ?? 0);
+      previousCommandEnd >= 0 ? previousCommandEnd : (registrationStartAt(anchors, index) ?? 0);
     const block = text.slice(windowStart, index);
     previousCommandEnd = index + match[0].length;
-    const matcherMatch = /new RegExp\("((?:[^"\\]|\\.)*)"\)/g;
-    let matcher: string | undefined;
-    for (const candidate of block.matchAll(matcherMatch)) {
-      try {
-        // A matcher is embedded directly in a quoted JS string with backslashes
-        // and quotes escaped, so JSON.parse is its whole inverse: applying the
-        // template-literal unescape here too would strip one level too many
-        // from a matcher that contains a literal backslash.
-        matcher = JSON.parse(`"${candidate[1] ?? ''}"`) as string;
-      } catch {
-        matcher = undefined;
-      }
-    }
+    const matcher = parseHookMatcher(block);
     registrations.push({
       event: registration.event,
       command,
       ...(matcher === undefined ? {} : { matcher }),
     });
   }
+  return registrations;
+}
 
-  const expected = source.hooks
+function expectedHookRegistrations(
+  source: ResolvedSource,
+  target: OpencodeTarget,
+): HookRegistration[] {
+  return source.hooks
     .filter((hook) => hook.carried)
     .map((hook) => ({
       event: HOOK_EVENT_BY_PHASE[hook.phase] ?? '',
@@ -897,6 +930,18 @@ function verifyHookPlugin(
       ...(hook.matcher === undefined ? {} : { matcher: emittedHookMatcher(hook.matcher, target) }),
     }))
     .sort((a, b) => compareCodepoints(`${a.event}\0${a.command}`, `${b.event}\0${b.command}`));
+}
+
+function verifyHookPlugin(
+  source: ResolvedSource,
+  text: string,
+  subject: string,
+  target: OpencodeTarget,
+  anchorPatterns: readonly HookAnchorPattern[],
+): void {
+  const anchors = collectHookAnchors(text, anchorPatterns);
+  const registrations = parseHookRegistrations(text, anchors, subject);
+  const expected = expectedHookRegistrations(source, target);
   registrations.sort((a, b) =>
     compareCodepoints(`${a.event}\0${a.command}`, `${b.event}\0${b.command}`),
   );
@@ -911,6 +956,72 @@ function verifyHookPlugin(
   }
 }
 
+async function verifyOpencodeMcpConfig(
+  source: ResolvedSource,
+  outputRoot: string,
+  target: OpencodeTarget,
+  verified: Map<string, string>,
+): Promise<void> {
+  const path = OPENCODE_CONFIG_FILE;
+  const text = await readManagedFile(join(outputRoot, path), path);
+  verified.set(path, text);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw declaredNotEmitted('opencode config is not valid JSON', { subject: path });
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw declaredNotEmitted('opencode config is not a JSON object', { subject: path });
+  }
+  const keys = Object.keys(parsed as Record<string, unknown>).sort(compareCodepoints);
+  if (keys.length !== 1 || keys[0] !== 'mcp') {
+    throw declaredNotEmitted(
+      `opencode config carries top-level keys ${describe(keys)}, but this render declares only mcp`,
+      {
+        subject: path,
+        action:
+          'the renderer must not add a shared permission or instruction block; nothing was written',
+      },
+    );
+  }
+  const mcp = (parsed as Record<string, unknown>)['mcp'];
+  if (mcp === null || typeof mcp !== 'object' || Array.isArray(mcp)) {
+    throw declaredNotEmitted('opencode config mcp is not an object', { subject: path });
+  }
+  const expected = expectedOpencodeMcpServers(source, target);
+  const emitted = emittedOpencodeMcp(source, mcp, path);
+  if (!isDeepStrictEqual(emitted, expected)) {
+    throw declaredNotEmitted(
+      `opencode mcp servers are ${describe(emitted)} but the source declares ${describe(expected)}`,
+      {
+        subject: path,
+        action: 'the renderer dropped, invented or rewrote an MCP server; nothing was written',
+      },
+    );
+  }
+}
+
+/** The servers object a rendered OpenCode config carries, in the shape its major expects. */
+function emittedOpencodeMcp(source: ResolvedSource, mcp: object, path: string): unknown {
+  if (source.target === 'opencodev1') {
+    // V1 is the flat map directly under `mcp`. An envelope here would be the
+    // V2 shape, which OpenCode 1.x does not read as servers.
+    return mcp;
+  }
+  const mcpKeys = Object.keys(mcp).sort(compareCodepoints);
+  if (mcpKeys.length !== 1 || mcpKeys[0] !== 'servers') {
+    throw declaredNotEmitted(`opencode config mcp carries keys ${describe(mcpKeys)}`, {
+      subject: path,
+    });
+  }
+  return (mcp as Record<string, unknown>)['servers'];
+}
+
+function hookAnchorsFor(target: OpencodeTarget): readonly HookAnchorPattern[] {
+  return target === 'opencodev1' ? OPENCODE_V1_HOOK_ANCHORS : OPENCODE_V2_HOOK_ANCHORS;
+}
+
 async function verifyOpencodeWorkspace(
   source: ResolvedSource,
   outputRoot: string,
@@ -918,66 +1029,18 @@ async function verifyOpencodeWorkspace(
 ): Promise<Map<string, string>> {
   const verified = new Map<string, string>();
   if (source.mcp.length > 0) {
-    const path = OPENCODE_CONFIG_FILE;
-    const text = await readManagedFile(join(outputRoot, path), path);
-    verified.set(path, text);
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      throw declaredNotEmitted('opencode config is not valid JSON', { subject: path });
-    }
-    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      throw declaredNotEmitted('opencode config is not a JSON object', { subject: path });
-    }
-    const keys = Object.keys(parsed as Record<string, unknown>).sort(compareCodepoints);
-    if (keys.length !== 1 || keys[0] !== 'mcp') {
-      throw declaredNotEmitted(
-        `opencode config carries top-level keys ${describe(keys)}, but this render declares only mcp`,
-        {
-          subject: path,
-          action:
-            'the renderer must not add a shared permission or instruction block; nothing was written',
-        },
-      );
-    }
-    const mcp = (parsed as Record<string, unknown>)['mcp'];
-    if (mcp === null || typeof mcp !== 'object' || Array.isArray(mcp)) {
-      throw declaredNotEmitted('opencode config mcp is not an object', { subject: path });
-    }
-    const expected = expectedOpencodeMcpServers(source, target);
-    let emitted: unknown;
-    if (source.target === 'opencodev1') {
-      // V1 is the flat map directly under `mcp`. An envelope here would be the
-      // V2 shape, which OpenCode 1.x does not read as servers.
-      emitted = mcp;
-    } else {
-      const mcpKeys = Object.keys(mcp as Record<string, unknown>).sort(compareCodepoints);
-      if (mcpKeys.length !== 1 || mcpKeys[0] !== 'servers') {
-        throw declaredNotEmitted(`opencode config mcp carries keys ${describe(mcpKeys)}`, {
-          subject: path,
-        });
-      }
-      emitted = (mcp as Record<string, unknown>)['servers'];
-    }
-    if (!isDeepStrictEqual(emitted, expected)) {
-      throw declaredNotEmitted(
-        `opencode mcp servers are ${describe(emitted)} but the source declares ${describe(expected)}`,
-        {
-          subject: path,
-          action: 'the renderer dropped, invented or rewrote an MCP server; nothing was written',
-        },
-      );
-    }
+    await verifyOpencodeMcpConfig(source, outputRoot, target, verified);
   }
 
   for (const skill of source.skills) {
-    for (const [path, text] of await verifySkill(skill, outputRoot)) {
+    const files = await verifySkill(skill, outputRoot); // NOSONAR typescript:S9382 — sequential so the first bad skill in declared order is the deterministic failure
+    for (const [path, text] of files) {
       verified.set(path, text);
     }
   }
   for (const command of source.commands) {
-    for (const [path, text] of await verifyCommand(command, outputRoot)) {
+    const files = await verifyCommand(command, outputRoot); // NOSONAR typescript:S9382 — sequential so the first bad command in declared order is the deterministic failure
+    for (const [path, text] of files) {
       verified.set(path, text);
     }
   }
@@ -991,13 +1054,7 @@ async function verifyOpencodeWorkspace(
     if (text.length === 0) {
       throw declaredNotEmitted('hooks plugin is empty', { subject: OPENCODE_HOOKS_PLUGIN });
     }
-    verifyHookPlugin(
-      source,
-      text,
-      OPENCODE_HOOKS_PLUGIN,
-      target,
-      target === 'opencodev1' ? OPENCODE_V1_HOOK_ANCHORS : OPENCODE_V2_HOOK_ANCHORS,
-    );
+    verifyHookPlugin(source, text, OPENCODE_HOOKS_PLUGIN, target, hookAnchorsFor(target));
     verified.set(OPENCODE_HOOKS_PLUGIN, text);
   }
   return verified;
@@ -1113,39 +1170,52 @@ async function verifyClaudeWorkspace(
  * plan, never from `RenderResult`: the renderer's own path list is what the
  * gate is checking, so it cannot also define the expectation.
  */
-export function expectedPaths(source: ResolvedSource): string[] {
-  const paths: string[] = source.personas.map((persona) =>
-    expectedAgentPath(source.target, persona.id),
-  );
-  if (isOpencodeTarget(source.target)) {
-    if (source.mcp.length > 0) {
-      paths.push(OPENCODE_CONFIG_FILE);
-    }
-    for (const skill of source.skills) {
-      paths.push(`${OPENCODE_SKILLS_DIR}/${skill.id}/${SKILL_FILE_NAME}`);
-      for (const file of skill.files) {
-        paths.push(`${OPENCODE_SKILLS_DIR}/${skill.id}/${file.path}`);
-      }
-    }
-    for (const command of source.commands) {
-      paths.push(`${OPENCODE_COMMANDS_DIR}/${command.id}.md`);
-    }
-    if (source.hooks.some((hook) => hook.carried)) {
-      paths.push(OPENCODE_HOOKS_PLUGIN);
-    }
-  } else if (source.mode === MODE_PROFILE) {
-    const live = source.personas[0];
-    if (live !== undefined && live.rules.length > 0) {
-      paths.push(CLAUDE_INSTRUCTIONS_FILE);
-    }
-    if (source.mcp.length > 0) {
-      paths.push(CLAUDE_MCP_FILE);
-    }
-    if (source.hooks.some((hook) => hook.carried)) {
-      paths.push(CLAUDE_SETTINGS_FILE);
+function opencodeWorkspacePaths(source: ResolvedSource): string[] {
+  const paths: string[] = [];
+  if (source.mcp.length > 0) {
+    paths.push(OPENCODE_CONFIG_FILE);
+  }
+  for (const skill of source.skills) {
+    paths.push(`${OPENCODE_SKILLS_DIR}/${skill.id}/${SKILL_FILE_NAME}`);
+    for (const file of skill.files) {
+      paths.push(`${OPENCODE_SKILLS_DIR}/${skill.id}/${file.path}`);
     }
   }
-  return paths.sort(compareCodepoints);
+  for (const command of source.commands) {
+    paths.push(`${OPENCODE_COMMANDS_DIR}/${command.id}.md`);
+  }
+  if (source.hooks.some((hook) => hook.carried)) {
+    paths.push(OPENCODE_HOOKS_PLUGIN);
+  }
+  return paths;
+}
+
+function claudeWorkspacePaths(source: ResolvedSource): string[] {
+  if (source.mode !== MODE_PROFILE) {
+    return [];
+  }
+  const paths: string[] = [];
+  const live = source.personas[0];
+  if (live !== undefined && live.rules.length > 0) {
+    paths.push(CLAUDE_INSTRUCTIONS_FILE);
+  }
+  if (source.mcp.length > 0) {
+    paths.push(CLAUDE_MCP_FILE);
+  }
+  if (source.hooks.some((hook) => hook.carried)) {
+    paths.push(CLAUDE_SETTINGS_FILE);
+  }
+  return paths;
+}
+
+export function expectedPaths(source: ResolvedSource): string[] {
+  const personaPaths = source.personas.map((persona) =>
+    expectedAgentPath(source.target, persona.id),
+  );
+  const workspacePaths = isOpencodeTarget(source.target)
+    ? opencodeWorkspacePaths(source)
+    : claudeWorkspacePaths(source);
+  return [...personaPaths, ...workspacePaths].sort(compareCodepoints);
 }
 
 /**
@@ -1166,10 +1236,26 @@ export async function verifyRender(
 ): Promise<Map<string, string>> {
   const expected = expectedPaths(source);
   const emitted = [...render.files].sort(compareCodepoints);
-
   const agentPaths = new Set(
     source.personas.map((persona) => expectedAgentPath(source.target, persona.id)),
   );
+  assertPathSets(expected, emitted, agentPaths);
+
+  const verified = new Map<string, string>();
+  for (const persona of source.personas) {
+    const { path, text } = await verifyOneAgentFile(source, persona, outputRoot); // NOSONAR typescript:S9382 — sequential so the first bad persona in declared order is the deterministic failure
+    verified.set(path, text);
+  }
+  await verifyWorkspaceFiles(source, outputRoot, verified);
+  return verified;
+}
+
+/** Assert the emitted path set is exactly the expected one, in both directions. */
+function assertPathSets(
+  expected: readonly string[],
+  emitted: readonly string[],
+  agentPaths: ReadonlySet<string>,
+): void {
   for (const path of expected) {
     if (!emitted.includes(path)) {
       throw declaredNotEmitted(
@@ -1191,48 +1277,60 @@ export async function verifyRender(
       });
     }
   }
+}
 
-  const verified = new Map<string, string>();
-  for (const persona of source.personas) {
-    const managedPath = expectedAgentPath(source.target, persona.id);
-    const absolute = join(outputRoot, managedPath);
-    // The renderer's own path list is not evidence that it wrote anything.
-    const stats = await lstatOrUndefined(absolute, managedPath);
-    if (stats === undefined) {
-      throw declaredNotEmitted('renderer listed a path it did not write', {
-        subject: managedPath,
-        action: 'the renderer reported a file that does not exist; nothing was written',
-      });
-    }
-    if (!stats.isFile() || stats.isSymbolicLink()) {
-      throw declaredNotEmitted('rendered path is not a regular file', { subject: managedPath });
-    }
-    const text = await readUtf8File(absolute, managedPath, {
-      action: 'the renderer must emit UTF-8; nothing was written',
+/** Verify one persona's emitted agent file and return the bytes that passed the gate. */
+async function verifyOneAgentFile(
+  source: ResolvedSource,
+  persona: ResolvedPersona,
+  outputRoot: string,
+): Promise<{ path: string; text: string }> {
+  const managedPath = expectedAgentPath(source.target, persona.id);
+  const absolute = join(outputRoot, managedPath);
+  // The renderer's own path list is not evidence that it wrote anything.
+  const stats = await lstatOrUndefined(absolute, managedPath);
+  if (stats === undefined) {
+    throw declaredNotEmitted('renderer listed a path it did not write', {
+      subject: managedPath,
+      action: 'the renderer reported a file that does not exist; nothing was written',
     });
-    if (text.length === 0) {
-      throw declaredNotEmitted('rendered artefact is empty', {
-        subject: managedPath,
-        action: 'an empty agent file declares no persona; nothing was written',
-      });
-    }
-    const parsed = parseEmittedAgent(text, managedPath);
-    if (isOpencodeTarget(source.target)) {
-      verifyOpencodeAgent(source.target, persona, source, parsed, managedPath);
-    } else {
-      verifyClaudeAgent(persona, source, parsed, managedPath);
-    }
-    verified.set(managedPath, text);
   }
+  if (!stats.isFile() || stats.isSymbolicLink()) {
+    throw declaredNotEmitted('rendered path is not a regular file', { subject: managedPath });
+  }
+  const text = await readUtf8File(absolute, managedPath, {
+    action: 'the renderer must emit UTF-8; nothing was written',
+  });
+  if (text.length === 0) {
+    throw declaredNotEmitted('rendered artefact is empty', {
+      subject: managedPath,
+      action: 'an empty agent file declares no persona; nothing was written',
+    });
+  }
+  const parsed = parseEmittedAgent(text, managedPath);
+  if (isOpencodeTarget(source.target)) {
+    verifyOpencodeAgent(source.target, persona, source, parsed, managedPath);
+  } else {
+    verifyClaudeAgent(persona, source, parsed, managedPath);
+  }
+  return { path: managedPath, text };
+}
 
+/** Verify the target's workspace artefacts and add them to `verified`. */
+async function verifyWorkspaceFiles(
+  source: ResolvedSource,
+  outputRoot: string,
+  verified: Map<string, string>,
+): Promise<void> {
   if (isOpencodeTarget(source.target)) {
     for (const [path, text] of await verifyOpencodeWorkspace(source, outputRoot, source.target)) {
       verified.set(path, text);
     }
-  } else if (source.mode === MODE_PROFILE) {
+    return;
+  }
+  if (source.mode === MODE_PROFILE) {
     for (const [path, text] of await verifyClaudeWorkspace(source, outputRoot)) {
       verified.set(path, text);
     }
   }
-  return verified;
 }
