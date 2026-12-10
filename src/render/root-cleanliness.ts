@@ -65,27 +65,30 @@ async function walk(
   } catch {
     return;
   }
-  for (const entry of entries.sort((a, b) => compareCodepoints(a.name, b.name))) {
-    if (isOsMetadataName(entry.name)) {
-      continue;
-    }
-    // A staging sibling is this tool's own temporary file, not an extra: a
-    // concurrent or killed generate can leave one, and reporting it would make
-    // `check` red for our own in-flight write.
-    if (isStagingName(entry.name)) {
-      continue;
-    }
-    const path = `${directory}/${entry.name}`;
-    if (entry.isDirectory()) {
-      await walk(repoRoot, path, planned, recorded, found);
-      continue;
-    }
-    if (planned.has(path) || recorded.has(path)) {
-      continue;
-    }
-    // A symbolic link is reported, never followed.
-    found.push({ path, symbolicLink: entry.isSymbolicLink() });
-  }
+  const ordered = entries.sort((a, b) => compareCodepoints(a.name, b.name));
+  await Promise.all(
+    ordered.map(async (entry) => {
+      if (isOsMetadataName(entry.name)) {
+        return;
+      }
+      // A staging sibling is this tool's own temporary file, not an extra: a
+      // concurrent or killed generate can leave one, and reporting it would make
+      // `check` red for our own in-flight write.
+      if (isStagingName(entry.name)) {
+        return;
+      }
+      const path = `${directory}/${entry.name}`;
+      if (entry.isDirectory()) {
+        await walk(repoRoot, path, planned, recorded, found);
+        return;
+      }
+      if (planned.has(path) || recorded.has(path)) {
+        return;
+      }
+      // A symbolic link is reported, never followed.
+      found.push({ path, symbolicLink: entry.isSymbolicLink() });
+    }),
+  );
 }
 
 /**
@@ -102,9 +105,11 @@ export async function findSkillTreeExtras(
   const recordedPaths = new Set(recorded.map((entry) => entry.path));
   const found: StalePath[] = [];
   const candidates = [...planned, ...recordedPaths];
-  for (const directory of skillDirectories(candidates)) {
-    await walk(repoRoot, directory, planned, recordedPaths, found);
-  }
+  await Promise.all(
+    skillDirectories(candidates).map((directory) =>
+      walk(repoRoot, directory, planned, recordedPaths, found),
+    ),
+  );
   return found.sort((a, b) => compareCodepoints(a.path, b.path));
 }
 

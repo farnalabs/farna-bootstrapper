@@ -72,26 +72,25 @@ export async function sweepStaging(directory: string): Promise<void> {
     return;
   }
   const now = Date.now();
-  for (const name of names) {
-    if (!isStagingName(name)) {
-      continue;
-    }
-    const path = join(directory, name);
-    try {
-      const stats = await lstat(path);
-      // Never recurse: our staging entries are files (or a symlink an attacker
-      // planted under our name). A directory is not ours to delete.
-      if (stats.isDirectory() && !stats.isSymbolicLink()) {
-        continue;
+  await Promise.all(
+    names.filter(isStagingName).map(async (name) => {
+      const path = join(directory, name);
+      try {
+        const stats = await lstat(path);
+        // Never recurse: our staging entries are files (or a symlink an attacker
+        // planted under our name). A directory is not ours to delete.
+        if (stats.isDirectory() && !stats.isSymbolicLink()) {
+          return;
+        }
+        const pid = stagingPid(name);
+        const stale = now - stats.mtimeMs > STAGING_MAX_AGE_MS;
+        if (pid !== undefined && isProcessAlive(pid) && !stale) {
+          return;
+        }
+        await rm(path, { force: true });
+      } catch {
+        // Best effort; the next generate sweeps again.
       }
-      const pid = stagingPid(name);
-      const stale = now - stats.mtimeMs > STAGING_MAX_AGE_MS;
-      if (pid !== undefined && isProcessAlive(pid) && !stale) {
-        continue;
-      }
-      await rm(path, { force: true });
-    } catch {
-      // Best effort; the next generate sweeps again.
-    }
-  }
+    }),
+  );
 }

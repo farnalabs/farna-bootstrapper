@@ -23,16 +23,13 @@ export type PathApi = {
  * cannot tell `C:\repo\other` from a child of `C:\repo`. The one predicate is
  * shared by the stage cleanup and the managed-output walk.
  */
-export function isPathInside(
-  root: string,
-  candidate: string,
-  api: PathApi = { relative, isAbsolute },
-): boolean {
-  const rel = api.relative(root, candidate);
+export function isPathInside(root: string, candidate: string, api?: PathApi): boolean {
+  const resolved = api ?? { relative, isAbsolute };
+  const rel = resolved.relative(root, candidate);
   if (rel === '') {
     return true;
   }
-  if (api.isAbsolute(rel)) {
+  if (resolved.isAbsolute(rel)) {
     return false;
   }
   return rel !== '..' && !rel.startsWith('../') && !rel.startsWith('..\\');
@@ -130,7 +127,7 @@ export async function containedTarget(repoRoot: string, relativePath: string): P
     if (!stats.isDirectory()) {
       throw pathUnsafe(`${walked} is not a directory`, { subject: walked });
     }
-    assertInside(root, await realpath(current), walked);
+    assertInside(root, await realpath(current), walked); // NOSONAR typescript:S9382 — ancestor walk is ordered: it breaks at the first missing segment and each realpath must finish before the next join, so parallelising would change which path is inspected first
   }
   return join(root, ...segments);
 }

@@ -52,41 +52,86 @@ export function canonicalJsonFile(value: unknown): string {
 }
 
 export function hasBom(text: string): boolean {
-  return text.charCodeAt(0) === 0xfeff;
+  return text.codePointAt(0) === 0xfeff;
+}
+
+/** One object property as its key text and value node, or `undefined` if malformed. */
+function propertyEntry(property: Node): { key: string; value: Node } | undefined {
+  if (property.type !== 'property') {
+    return undefined;
+  }
+  const [keyNode, valueNode] = property.children ?? [];
+  if (keyNode === undefined || valueNode === undefined) {
+    return undefined;
+  }
+  return { key: String(keyNode.value), value: valueNode };
+}
+
+/** The dotted path of a child key, or the bare key at the root. */
+function childPath(pointer: string, key: string): string {
+  return pointer === '' ? key : `${pointer}.${key}`;
+}
+
+type NodeVisitor = (node: Node, pointer: string) => string | undefined;
+
+function findInArray(node: Node, pointer: string, visit: NodeVisitor): string | undefined {
+  const children = node.children ?? [];
+  for (let index = 0; index < children.length; index += 1) {
+    const child = children[index];
+    if (child === undefined) {
+      continue;
+    }
+    const nested = visit(child, `${pointer}[${index}]`);
+    if (nested !== undefined) {
+      return nested;
+    }
+  }
+  return undefined;
+}
+
+function findForbiddenInObject(node: Node, pointer: string): string | undefined {
+  for (const property of node.children ?? []) {
+    const entry = propertyEntry(property);
+    if (entry === undefined) {
+      continue;
+    }
+    const path = childPath(pointer, entry.key);
+    if (entry.key === '__proto__') {
+      return path;
+    }
+    const nested = findForbiddenKey(entry.value, path);
+    if (nested !== undefined) {
+      return nested;
+    }
+  }
+  return undefined;
 }
 
 function findForbiddenKey(node: Node, pointer: string): string | undefined {
   if (node.type === 'object') {
-    for (const property of node.children ?? []) {
-      if (property.type !== 'property') {
-        continue;
-      }
-      const [keyNode, valueNode] = property.children ?? [];
-      if (keyNode === undefined || valueNode === undefined) {
-        continue;
-      }
-      const key = String(keyNode.value);
-      if (key === '__proto__') {
-        return pointer === '' ? key : `${pointer}.${key}`;
-      }
-      const nested = findForbiddenKey(valueNode, pointer === '' ? key : `${pointer}.${key}`);
-      if (nested !== undefined) {
-        return nested;
-      }
-    }
-    return undefined;
+    return findForbiddenInObject(node, pointer);
   }
   if (node.type === 'array') {
-    const children = node.children ?? [];
-    for (let index = 0; index < children.length; index += 1) {
-      const child = children[index];
-      if (child === undefined) {
-        continue;
-      }
-      const nested = findForbiddenKey(child, `${pointer}[${index}]`);
-      if (nested !== undefined) {
-        return nested;
-      }
+    return findInArray(node, pointer, findForbiddenKey);
+  }
+  return undefined;
+}
+
+function findDuplicateInObject(node: Node, pointer: string): string | undefined {
+  const seen = new Set<string>();
+  for (const property of node.children ?? []) {
+    const entry = propertyEntry(property);
+    if (entry === undefined) {
+      continue;
+    }
+    const path = childPath(pointer, entry.key);
+    if (seen.has(entry.key)) {
+      return path;
+    }
+    seen.add(entry.key);
+    const nested = findDuplicateKey(entry.value, path);
+    if (nested !== undefined) {
+      return nested;
     }
   }
   return undefined;
@@ -94,39 +139,10 @@ function findForbiddenKey(node: Node, pointer: string): string | undefined {
 
 function findDuplicateKey(node: Node, pointer: string): string | undefined {
   if (node.type === 'object') {
-    const seen = new Set<string>();
-    for (const property of node.children ?? []) {
-      if (property.type !== 'property') {
-        continue;
-      }
-      const [keyNode, valueNode] = property.children ?? [];
-      if (keyNode === undefined || valueNode === undefined) {
-        continue;
-      }
-      const key = String(keyNode.value);
-      if (seen.has(key)) {
-        return pointer === '' ? key : `${pointer}.${key}`;
-      }
-      seen.add(key);
-      const nested = findDuplicateKey(valueNode, pointer === '' ? key : `${pointer}.${key}`);
-      if (nested !== undefined) {
-        return nested;
-      }
-    }
-    return undefined;
+    return findDuplicateInObject(node, pointer);
   }
   if (node.type === 'array') {
-    const children = node.children ?? [];
-    for (let index = 0; index < children.length; index += 1) {
-      const child = children[index];
-      if (child === undefined) {
-        continue;
-      }
-      const nested = findDuplicateKey(child, `${pointer}[${index}]`);
-      if (nested !== undefined) {
-        return nested;
-      }
-    }
+    return findInArray(node, pointer, findDuplicateKey);
   }
   return undefined;
 }
@@ -152,7 +168,7 @@ export function parseJsonc<T = unknown>(text: string, options: JsoncParseOptions
       action: 'save the file as UTF-8 without a BOM',
     });
   }
-  const normalised = text.replace(/\r\n/g, '\n');
+  const normalised = text.replaceAll('\r\n', '\n');
   try {
     const errors: ParseError[] = [];
     const tree = parseTree(normalised, errors, {

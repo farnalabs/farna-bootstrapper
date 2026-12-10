@@ -24,7 +24,9 @@ export function escapeControlCharacters(value: string): string {
   let escaped = '';
   for (const character of value) {
     const code = character.codePointAt(0) ?? 0;
-    escaped += isControlCode(code) ? `\\u${code.toString(16).padStart(4, '0')}` : character;
+    escaped += isControlCode(code)
+      ? String.raw`\u${code.toString(16).padStart(4, '0')}`
+      : character;
   }
   return escaped;
 }
