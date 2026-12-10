@@ -201,6 +201,22 @@ describe('source loader', () => {
     }
   });
 
+  it('rejects a duplicate key in a persona file rather than taking either value', async () => {
+    const repo = await createTempRepo();
+    try {
+      await writeFile(
+        join(repo.root, '.farna/personas/reviewer.yaml'),
+        'kind: persona\nid: reviewer\ndisplayName: Reviewer\npurpose: Reviews a change.\npurpose: Writes code.\nresources: []\n',
+        'utf8',
+      );
+      const error = await expectFarnaError(loadSource(repo.root), 'F001_INVALID_CONFIG');
+      expect(error.message).toContain('Map keys must be unique');
+      expect(error.subject).toBe('.farna/personas/reviewer.yaml');
+    } finally {
+      await repo.cleanup();
+    }
+  });
+
   it('rejects a rule frontmatter description, which nothing would emit', async () => {
     const repo = await createTempRepo();
     try {
