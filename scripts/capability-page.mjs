@@ -100,7 +100,8 @@ function readReport(options, root) {
     });
   } catch (error) {
     const stderr = error.stderr === undefined ? '' : String(error.stderr).trim();
-    fail(`the report command failed${stderr === '' ? '' : `: ${stderr}`}`);
+    const detail = stderr === '' ? '' : `: ${stderr}`;
+    fail(`the report command failed${detail}`);
   }
   return JSON.parse(stdout);
 }
@@ -118,7 +119,13 @@ async function readRendererTargetIds(options, upstream) {
 
 /** Codepoint order, so the published order never inherits the upstream order. */
 function compareCodepoints(left, right) {
-  return left < right ? -1 : left > right ? 1 : 0;
+  if (left < right) {
+    return -1;
+  }
+  if (left > right) {
+    return 1;
+  }
+  return 0;
 }
 
 function glyphOf(snapshot, emission) {
@@ -131,7 +138,7 @@ function wordOf(snapshot, emission) {
 
 /** A Markdown table cell from authored text: no pipes, no newlines. */
 function cell(text) {
-  return text.replaceAll('|', '\\|').replaceAll('\r', ' ').replaceAll('\n', ' ').trim();
+  return text.replaceAll('|', String.raw`\|`).replaceAll('\r', ' ').replaceAll('\n', ' ').trim();
 }
 
 function code(value) {
@@ -172,8 +179,9 @@ function matrixSection(report, snapshot) {
   );
 
   for (const target of report.targets) {
-    lines.push(`### ${code(target.id)}`, '');
     lines.push(
+      `### ${code(target.id)}`,
+      '',
       '| Capability | agent | workspace | basis | Test | Consequence |',
       '|---|---|---|---|---|---|',
     );
@@ -213,8 +221,12 @@ function permissionSection(report, snapshot) {
   lines.push('');
 
   for (const target of report.targets) {
-    lines.push(`### ${code(target.id)}`, '');
-    lines.push('| Key | Emission | Code | Test | Consequence |', '|---|---|---|---|---|');
+    lines.push(
+      `### ${code(target.id)}`,
+      '',
+      '| Key | Emission | Code | Test | Consequence |',
+      '|---|---|---|---|---|',
+    );
     for (const key of keys) {
       const measured = target.permissionKeys[key];
       lines.push(
@@ -233,8 +245,8 @@ function permissionSection(report, snapshot) {
 }
 
 function buildPage({ report, rendererTargetIds, productName, productVersion, snapshot }) {
-  const measuredIds = report.targets.map((target) => target.id);
-  const notMeasured = distinct(rendererTargetIds).filter((id) => !measuredIds.includes(id));
+  const measuredIds = new Set(report.targets.map((target) => target.id));
+  const notMeasured = distinct(rendererTargetIds).filter((id) => !measuredIds.has(id));
 
   const lines = [
     '# Capability matrix',
