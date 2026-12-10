@@ -1,5 +1,9 @@
 # farna-bootstrapper
 
+<p align="center">
+  <img src="docs/assets/farna-bootstrapper-lockup-card-light.svg" width="470" alt="Farna Bootstrapper logo">
+</p>
+
 [![CI](https://github.com/farnalabs/farna-bootstrapper/actions/workflows/ci.yml/badge.svg)](https://github.com/farnalabs/farna-bootstrapper/actions/workflows/ci.yml)
 
 <p align="center">
