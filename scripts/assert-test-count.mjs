@@ -58,7 +58,7 @@ function enumerateTests(directory) {
       found.push(relative(root, path).split(sep).join('/'));
     }
   }
-  return found.sort();
+  return found.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
 let report;
@@ -132,7 +132,7 @@ try {
   if (!Array.isArray(files) || files.some((file) => typeof file !== 'string' || file === '')) {
     throw new Error('expected {"files": ["tests/..."]}');
   }
-  manifestFiles = [...files].sort();
+  manifestFiles = [...files].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 } catch (error) {
   failures.push(`cannot read the test-file manifest ${MANIFEST_PATH}: ${error.message}`);
 }

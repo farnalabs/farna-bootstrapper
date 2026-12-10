@@ -51,8 +51,9 @@ export function parseYamlStrict<T = unknown>(text: string, options: ParseYamlOpt
       },
     );
   }
-  for (const error of document.errors) {
-    throw invalidConfig(error.message, { subject: options.subject });
+  const firstError = document.errors[0];
+  if (firstError !== undefined) {
+    throw invalidConfig(firstError.message, { subject: options.subject });
   }
   assertNoExoticNodes(document, options.subject);
   return document.toJS() as T;
