@@ -1,4 +1,4 @@
-import { closeSync, constants, fstatSync, openSync, readFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { basename, dirname, join } from 'node:path';
 import { LOCKFILE_MAX_BYTES, NPM_LOCKFILE_MAX_BYTES, PRODUCT_NAME } from '../core/constants.js';
@@ -63,6 +63,15 @@ function unreadableLockRecord(path: string, cause?: unknown): FarnaError {
   );
 }
 
+/** False when the path cannot be inspected: the open that follows reports why. */
+function isSymbolicLink(path: string): boolean {
+  try {
+    return lstatSync(path).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Read an npm lock record. The three outcomes are deliberately distinct:
  *
@@ -82,6 +91,10 @@ function unreadableLockRecord(path: string, cause?: unknown): FarnaError {
  * be several megabytes.
  */
 function readLockRecord(path: string): JsonObject | undefined {
+  // Windows has no `O_NOFOLLOW`, so the open below would follow a link there.
+  if (isSymbolicLink(path)) {
+    throw unreadableLockRecord(path, new Error('it is a symbolic link'));
+  }
   let fd: number;
   try {
     fd = openSync(
