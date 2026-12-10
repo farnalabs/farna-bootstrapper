@@ -27,7 +27,9 @@ import { assertPinned, RENDERER_PIN } from '../../src/render/upstream.js';
 import { FakeRenderTarget } from '../support/fake-renderer.js';
 import { createTempRepo, hashTree } from '../support/temp-repo.js';
 
-const isRoot = typeof process.getuid === 'function' && process.getuid() === 0;
+// `chmod` cannot deny access to root, or to anyone on Windows.
+const cannotDenyAccess =
+  process.platform === 'win32' || (typeof process.getuid === 'function' && process.getuid() === 0);
 const skipSymlinks = process.platform === 'win32';
 
 const IDENTITY: RendererIdentity = {
@@ -554,23 +556,26 @@ describe('the bounded npm integrity read', () => {
     }
   });
 
-  it.skipIf(isRoot)('fails F010 for a lock record that cannot be read (EACCES)', async () => {
-    const root = await layout(
-      JSON.stringify({ packages: { 'node_modules/rulesync': { integrity: 'sha512-small' } } }),
-    );
-    const lock = join(root, 'package-lock.json');
-    try {
-      await chmod(lock, 0o000);
-      expect(() => readRecordedIntegrity(packageDirOf(root), 'rulesync')).toThrowError(
-        expect.objectContaining({ code: 'F010_RENDERER_MISMATCH', subject: lock }),
+  it.skipIf(cannotDenyAccess)(
+    'fails F010 for a lock record that cannot be read (EACCES)',
+    async () => {
+      const root = await layout(
+        JSON.stringify({ packages: { 'node_modules/rulesync': { integrity: 'sha512-small' } } }),
       );
-    } finally {
-      await chmod(lock, 0o600);
-      await rm(root, { recursive: true, force: true });
-    }
-  });
+      const lock = join(root, 'package-lock.json');
+      try {
+        await chmod(lock, 0o000);
+        expect(() => readRecordedIntegrity(packageDirOf(root), 'rulesync')).toThrowError(
+          expect.objectContaining({ code: 'F010_RENDERER_MISMATCH', subject: lock }),
+        );
+      } finally {
+        await chmod(lock, 0o600);
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
 
-  it.skipIf(isRoot)(
+  it.skipIf(cannotDenyAccess)(
     'fails F010 for an unreadable hidden record even when the lockfile is readable',
     async () => {
       // Both supported records are read before the search, so a hidden record
@@ -593,7 +598,7 @@ describe('the bounded npm integrity read', () => {
     },
   );
 
-  it.skipIf(isRoot)(
+  it.skipIf(cannotDenyAccess)(
     'fails F010 for an unreadable lockfile even when the hidden record verified',
     async () => {
       // A present record that cannot be read is refused in either supported

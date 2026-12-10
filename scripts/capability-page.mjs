@@ -30,7 +30,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const PAGE_PATH = join('docs', 'capability-matrix.md');
@@ -325,7 +325,8 @@ async function main() {
     snapshot: modules.snapshot,
   });
   const pagePath = join(root, PAGE_PATH);
-  const displayed = relative(process.cwd(), pagePath) || pagePath;
+  // Forward slashes, so the messages read the same on every platform.
+  const displayed = (relative(process.cwd(), pagePath) || pagePath).split(sep).join('/');
 
   if (options.check) {
     if (!existsSync(pagePath)) {

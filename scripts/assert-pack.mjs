@@ -27,8 +27,14 @@
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { closeSync, existsSync, openSync, renameSync, rmSync, statSync, unlinkSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 
-const NPM = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+// Node refuses to spawn `npm.cmd` without a shell, so on Windows run npm's own
+// entry point with this Node instead.
+const [NPM, NPM_PREFIX] =
+  process.platform === 'win32'
+    ? [process.execPath, [join(dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js')]]
+    : ['npm', []];
 
 const DIST = 'dist';
 const STASH = `${DIST}.farna-pack-gate-${process.pid}-${randomUUID()}`;
@@ -124,7 +130,7 @@ if (hadDist) {
 let raw;
 let failure;
 try {
-  raw = execFileSync(NPM, ['pack', '--dry-run', '--json'], {
+  raw = execFileSync(NPM, [...NPM_PREFIX, 'pack', '--dry-run', '--json'], {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'inherit'],
     // `prepack` builds TypeScript; a hung npm must fail the gate, not wedge CI.

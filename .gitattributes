@@ -1,3 +1,7 @@
+# Every text file checks out with LF on every platform, so a Windows machine with
+# core.autocrlf=true sees the same bytes as CI.
+* text=auto eol=lf
+
 # `tests/golden/builder-python.md` is compared with a fresh render byte for
 # byte. A checkout that rewrites it to CRLF (a Windows machine with
 # core.autocrlf=true) would fail on a clean clone, so it is pinned to LF.

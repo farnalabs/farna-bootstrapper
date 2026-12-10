@@ -15,7 +15,11 @@ import { verifyRender } from '../../src/verify/containment.js';
 import { FakeRenderTarget } from '../support/fake-renderer.js';
 import { createTempRepo } from '../support/temp-repo.js';
 
-const isRoot = typeof process.getuid === 'function' && process.getuid() === 0;
+// `chmod` cannot deny access to root, or to anyone on Windows.
+const cannotDenyAccess =
+  process.platform === 'win32' || (typeof process.getuid === 'function' && process.getuid() === 0);
+// The variable `os.tmpdir()` reads on this platform.
+const TMP_VARIABLE = process.platform === 'win32' ? 'TEMP' : 'TMPDIR';
 
 async function withEnv(
   name: string,
@@ -43,7 +47,7 @@ describe('untyped filesystem failures become typed diagnostics', () => {
   it('names a missing temporary directory instead of throwing ENOENT', async () => {
     const base = await realpath(tmpdir());
     const missing = join(base, 'farna-bootstrapper-does-not-exist');
-    await withEnv('TMPDIR', missing, async () => {
+    await withEnv(TMP_VARIABLE, missing, async () => {
       const outcome = await withStage(async () => 'unreachable').then(
         () => 'resolved',
         (error: { code?: string; subject?: string; message?: string }) => error,
@@ -57,12 +61,12 @@ describe('untyped filesystem failures become typed diagnostics', () => {
     });
   });
 
-  it.skipIf(isRoot)('names a read-only temporary directory', async () => {
+  it.skipIf(cannotDenyAccess)('names a read-only temporary directory', async () => {
     const base = await realpath(tmpdir());
     const readOnly = await mkdtemp(join(base, 'fbs-ro-'));
     try {
       await chmod(readOnly, 0o500);
-      await withEnv('TMPDIR', readOnly, async () => {
+      await withEnv(TMP_VARIABLE, readOnly, async () => {
         await expect(withStage(async () => 'unreachable')).rejects.toMatchObject({
           code: 'F009_RENDER_FAILED',
           subject: 'temporary stage',
@@ -74,7 +78,7 @@ describe('untyped filesystem failures become typed diagnostics', () => {
     }
   });
 
-  it.skipIf(isRoot)('names an unreadable persona by its repository path', async () => {
+  it.skipIf(cannotDenyAccess)('names an unreadable persona by its repository path', async () => {
     const repo = await createTempRepo();
     const persona = join(repo.root, '.farna/personas/builder.yaml');
     try {
@@ -91,26 +95,29 @@ describe('untyped filesystem failures become typed diagnostics', () => {
     }
   });
 
-  it.skipIf(isRoot)('names an unreadable managed directory by its repository path', async () => {
-    const repo = await createTempRepo();
-    const agents = join(repo.root, '.claude/agents');
-    try {
-      await runGenerate({ cwd: repo.root, dryRun: false }, new FakeRenderTarget());
-      await chmod(agents, 0o000);
-      await expect(
-        runGenerate({ cwd: repo.root, dryRun: false }, new FakeRenderTarget()),
-      ).rejects.toMatchObject({
-        code: 'F003_PATH_UNSAFE',
-        subject: '.claude/agents/builder.md',
-      });
-      await expect(runCheck(repo.root, new FakeRenderTarget())).rejects.toBeInstanceOf(Error);
-    } finally {
-      await chmod(agents, 0o755);
-      await repo.cleanup();
-    }
-  });
+  it.skipIf(cannotDenyAccess)(
+    'names an unreadable managed directory by its repository path',
+    async () => {
+      const repo = await createTempRepo();
+      const agents = join(repo.root, '.claude/agents');
+      try {
+        await runGenerate({ cwd: repo.root, dryRun: false }, new FakeRenderTarget());
+        await chmod(agents, 0o000);
+        await expect(
+          runGenerate({ cwd: repo.root, dryRun: false }, new FakeRenderTarget()),
+        ).rejects.toMatchObject({
+          code: 'F003_PATH_UNSAFE',
+          subject: '.claude/agents/builder.md',
+        });
+        await expect(runCheck(repo.root, new FakeRenderTarget())).rejects.toBeInstanceOf(Error);
+      } finally {
+        await chmod(agents, 0o755);
+        await repo.cleanup();
+      }
+    },
+  );
 
-  it.skipIf(isRoot)('names an unreadable lockfile by its repository path', async () => {
+  it.skipIf(cannotDenyAccess)('names an unreadable lockfile by its repository path', async () => {
     const repo = await createTempRepo();
     const lock = join(repo.root, '.farna/lock.json');
     try {
@@ -126,7 +133,7 @@ describe('untyped filesystem failures become typed diagnostics', () => {
     }
   });
 
-  it.skipIf(isRoot)(
+  it.skipIf(cannotDenyAccess)(
     'names the config by its repository path when .farna denies search',
     async () => {
       const repo = await createTempRepo();
@@ -144,7 +151,7 @@ describe('untyped filesystem failures become typed diagnostics', () => {
     },
   );
 
-  it.skipIf(isRoot)(
+  it.skipIf(cannotDenyAccess)(
     'names an emitted artefact when its stage directory denies search',
     async () => {
       const repo = await createTempRepo();
