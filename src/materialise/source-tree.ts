@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { stringify } from 'yaml';
-import type { ResolvedPersona, ResolvedSource } from '../compose/resolve.js';
+import type { ResolvedPersona, ResolvedSkill, ResolvedSource } from '../compose/resolve.js';
 import {
   COMMANDS_DIR,
   DEFAULT_PERSONA_MODE,
@@ -22,6 +22,23 @@ import type { RenderFeature } from '../render/port.js';
 import type { EnvValueInput } from '../source/schema.js';
 
 /**
+ * Remove only the leading and trailing newlines, which are file layout, never
+ * the text between them. A code-unit scan is linear, where the equivalent
+ * `/\n+$/` replace can backtrack quadratically on a long run of newlines.
+ */
+function trimBoundaryNewlines(text: string): string {
+  let start = 0;
+  while (start < text.length && text[start] === '\n') {
+    start += 1;
+  }
+  let end = text.length;
+  while (end > start && text[end - 1] === '\n') {
+    end -= 1;
+  }
+  return text.slice(start, end);
+}
+
+/**
  * Join rule bodies into the persona body, in canonical order. The rule body
  * itself is never re-wrapped or re-indented. This is the only place a persona's
  * rules are carried on either target: there is no shared root rule file.
@@ -30,7 +47,7 @@ export function personaBody(persona: ResolvedPersona): string {
   const sections = persona.rules.map((rule) => {
     // Boundary newlines belong to the file layout, not the rule text; the
     // text between them is never re-wrapped or re-indented.
-    const body = rule.body.replace(/^\n+/, '').replace(/\n+$/, '');
+    const body = trimBoundaryNewlines(rule.body);
     return `## ${rule.displayName}\n\n${body}`;
   });
   // A persona with no rules has an empty body, not a lone newline: `resources`
@@ -47,7 +64,7 @@ export function personaBody(persona: ResolvedPersona): string {
  * re-wrapped or re-indented.
  */
 export function resourceBody(body: string): string {
-  return body.replace(/^\n+/, '').replace(/\n+$/, '');
+  return trimBoundaryNewlines(body);
 }
 
 /**
@@ -169,6 +186,25 @@ export function opencodePersonaSourceFile(
   return `---\n${frontmatter}---\n\n${personaBody(persona)}`;
 }
 
+function carriesHooks(source: ResolvedSource): boolean {
+  return source.hooks.some((hook) => hook.carried);
+}
+
+/** The workspace surfaces Claude Code carries only in profile mode. */
+function claudecodeProfileFeatures(source: ResolvedSource): RenderFeature[] {
+  const features: RenderFeature[] = [];
+  if (source.personas.some((persona) => persona.rules.length > 0)) {
+    features.push('rules');
+  }
+  if (source.mcp.length > 0) {
+    features.push('mcp');
+  }
+  if (carriesHooks(source)) {
+    features.push('hooks');
+  }
+  return features;
+}
+
 /**
  * The rulesync features one render of this source needs, never a wildcard.
  *
@@ -178,21 +214,13 @@ export function opencodePersonaSourceFile(
  * servers and carried hooks are workspace-level and are authored when declared.
  */
 export function renderFeatures(target: SupportedTarget, source: ResolvedSource): RenderFeature[] {
-  const features: RenderFeature[] = ['subagents'];
   if (target === 'claudecode') {
-    if (source.mode === MODE_PROFILE) {
-      if (source.personas.some((persona) => persona.rules.length > 0)) {
-        features.push('rules');
-      }
-      if (source.mcp.length > 0) {
-        features.push('mcp');
-      }
-      if (source.hooks.some((hook) => hook.carried)) {
-        features.push('hooks');
-      }
+    if (source.mode !== MODE_PROFILE) {
+      return ['subagents'];
     }
-    return features;
+    return ['subagents', ...claudecodeProfileFeatures(source)];
   }
+  const features: RenderFeature[] = ['subagents'];
   if (source.mcp.length > 0) {
     features.push('mcp');
   }
@@ -202,7 +230,7 @@ export function renderFeatures(target: SupportedTarget, source: ResolvedSource):
   if (source.commands.length > 0) {
     features.push('commands');
   }
-  if (source.hooks.some((hook) => hook.carried)) {
+  if (carriesHooks(source)) {
     features.push('hooks');
   }
   return features;
@@ -218,7 +246,7 @@ function envReference(value: EnvValueInput): string {
     // The loader already refused a literal (F002); this branch cannot be
     // reached from a validated source, and failing loudly is safer than
     // writing a secret value.
-    throw new Error('internal invariant violated: a literal reached materialise');
+    throw new TypeError('internal invariant violated: a literal reached materialise');
   }
   return `\${${value.fromEnv}}`;
 }
@@ -267,43 +295,56 @@ async function writeMcpSource(sourceRoot: string, source: ResolvedSource): Promi
   );
 }
 
-async function writeOpencodeSkills(sourceRoot: string, source: ResolvedSource): Promise<void> {
-  for (const skill of source.skills) {
-    const skillRoot = join(sourceRoot, SKILLS_DIR, skill.id);
-    await mkdir(skillRoot, { recursive: true });
-    const frontmatter = stringify(
-      { name: skill.id, description: skill.description, targets: [source.target] },
-      { lineWidth: 0 },
-    );
-    await writeFile(
-      join(skillRoot, SKILL_FILE_NAME),
-      `---\n${frontmatter}---\n\n${resourceBody(skill.body)}\n`,
-      'utf8',
-    );
-    for (const file of skill.files) {
+async function writeOneSkill(
+  sourceRoot: string,
+  source: ResolvedSource,
+  skill: ResolvedSkill,
+): Promise<void> {
+  const skillRoot = join(sourceRoot, SKILLS_DIR, skill.id);
+  await mkdir(skillRoot, { recursive: true });
+  const frontmatter = stringify(
+    { name: skill.id, description: skill.description, targets: [source.target] },
+    { lineWidth: 0 },
+  );
+  await writeFile(
+    join(skillRoot, SKILL_FILE_NAME),
+    `---\n${frontmatter}---\n\n${resourceBody(skill.body)}\n`,
+    'utf8',
+  );
+  await Promise.all(
+    skill.files.map(async (file) => {
       const absolute = join(skillRoot, ...file.path.split('/'));
       await mkdir(dirname(absolute), { recursive: true });
       await writeFile(absolute, file.text, 'utf8');
-    }
-  }
+    }),
+  );
+}
+
+async function writeOpencodeSkills(sourceRoot: string, source: ResolvedSource): Promise<void> {
+  await Promise.all(source.skills.map((skill) => writeOneSkill(sourceRoot, source, skill)));
 }
 
 async function writeOpencodeCommands(sourceRoot: string, source: ResolvedSource): Promise<void> {
-  for (const command of source.commands) {
-    await mkdir(join(sourceRoot, COMMANDS_DIR), { recursive: true });
-    const frontmatter = stringify(
-      {
-        description: command.description,
-        targets: [source.target],
-      },
-      { lineWidth: 0 },
-    );
-    await writeFile(
-      join(sourceRoot, COMMANDS_DIR, `${command.id}.md`),
-      `---\n${frontmatter}---\n\n${resourceBody(command.body)}\n`,
-      'utf8',
-    );
+  if (source.commands.length === 0) {
+    return;
   }
+  await mkdir(join(sourceRoot, COMMANDS_DIR), { recursive: true });
+  await Promise.all(
+    source.commands.map(async (command) => {
+      const frontmatter = stringify(
+        {
+          description: command.description,
+          targets: [source.target],
+        },
+        { lineWidth: 0 },
+      );
+      await writeFile(
+        join(sourceRoot, COMMANDS_DIR, `${command.id}.md`),
+        `---\n${frontmatter}---\n\n${resourceBody(command.body)}\n`,
+        'utf8',
+      );
+    }),
+  );
 }
 
 /**
@@ -388,12 +429,14 @@ export async function materialiseSourceTree(
 ): Promise<void> {
   const subagents = join(sourceRoot, 'subagents');
   await mkdir(subagents, { recursive: true });
-  for (const persona of source.personas) {
-    const contents = isOpencodeTarget(source.target)
-      ? opencodePersonaSourceFile(persona, source.target)
-      : personaSourceFile(persona);
-    await writeFile(join(subagents, `${persona.id}.md`), contents, 'utf8');
-  }
+  await Promise.all(
+    source.personas.map(async (persona) => {
+      const contents = isOpencodeTarget(source.target)
+        ? opencodePersonaSourceFile(persona, source.target)
+        : personaSourceFile(persona);
+      await writeFile(join(subagents, `${persona.id}.md`), contents, 'utf8');
+    }),
+  );
   if (isOpencodeTarget(source.target)) {
     await writeMcpSource(sourceRoot, source);
     await writeOpencodeSkills(sourceRoot, source);

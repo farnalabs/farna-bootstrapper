@@ -163,7 +163,7 @@ async function inspectRegionOrphan(
     );
   }
   const stripped = stripRegion(parsed, regionId);
-  if (stripped === undefined || !stripped.remaining) {
+  if (!stripped?.remaining) {
     return { kind: 'removable' };
   }
   return { kind: 'rewrite', bytes: stripped.text };
@@ -307,7 +307,7 @@ export async function planOrphans(
     if (entry.path === LOCK_PATH || expected.has(entryKey(entry))) {
       continue;
     }
-    const inspection = await inspectOrphan(repoRoot, entry);
+    const inspection = await inspectOrphan(repoRoot, entry); // NOSONAR typescript:S9382 — recorded order decides which invalid entry is reported first; keep inspection sequential
     if (inspection.kind === 'removable') {
       orphans.push({ entry, action: 'remove' });
     } else if (inspection.kind === 'rewrite') {
@@ -378,9 +378,9 @@ export async function removeOrphans(
   for (const target of orphans) {
     const entry = lockEntry(target);
     try {
-      const inspection = await inspectOrphan(repoRoot, entry);
+      const inspection = await inspectOrphan(repoRoot, entry); // NOSONAR typescript:S9382 — removals stay ordered so the failure report names exactly the paths already removed this run
       if (inspection.kind === 'rewrite') {
-        await commitFiles(repoRoot, [{ path: entry.path, bytes: inspection.bytes }]);
+        await commitFiles(repoRoot, [{ path: entry.path, bytes: inspection.bytes }]); // NOSONAR typescript:S9382 — each rewrite mutates the tree in recorded order; parallel writes would change partial-state reporting
         removed.push({ path: entry.path, status: 'updated' });
         continue;
       }
@@ -388,9 +388,9 @@ export async function removeOrphans(
         removed.push({ path: entry.path, status: 'missing' });
         continue;
       }
-      const absolute = await containedTarget(repoRoot, entry.path);
+      const absolute = await containedTarget(repoRoot, entry.path); // NOSONAR typescript:S9382 — removal order is observable through the paths named in a partial-failure report
       try {
-        await rm(absolute, { force: true });
+        await rm(absolute, { force: true }); // NOSONAR typescript:S9382 — removals stay sequential so the partial-update report names exactly what was deleted
       } catch (error) {
         throw writeFailed(
           `cannot remove ${entry.path} (${describeFsError(error)}); the tree is partially updated`,
