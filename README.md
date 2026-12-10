@@ -2,6 +2,17 @@
 
 [![CI](https://github.com/farnalabs/farna-bootstrapper/actions/workflows/ci.yml/badge.svg)](https://github.com/farnalabs/farna-bootstrapper/actions/workflows/ci.yml)
 
+<p align="center">
+  <a href="https://sonarcloud.io/dashboard?id=farnalabs_farna-bootstrapper"><img src="https://sonarcloud.io/api/project_badges/measure?project=farnalabs_farna-bootstrapper&amp;metric=coverage" alt="Coverage"/></a>
+  <a href="https://sonarcloud.io/dashboard?id=farnalabs_farna-bootstrapper"><img src="https://sonarcloud.io/api/project_badges/measure?project=farnalabs_farna-bootstrapper&amp;metric=alert_status" alt="Quality Gate"/></a>
+  <a href="https://sonarcloud.io/dashboard?id=farnalabs_farna-bootstrapper"><img src="https://sonarcloud.io/api/project_badges/measure?project=farnalabs_farna-bootstrapper&amp;metric=software_quality_reliability_issues" alt="Reliability Issues"/></a>
+  <a href="https://sonarcloud.io/dashboard?id=farnalabs_farna-bootstrapper"><img src="https://sonarcloud.io/api/project_badges/measure?project=farnalabs_farna-bootstrapper&amp;metric=software_quality_security_issues" alt="Security Issues"/></a>
+  <a href="https://sonarcloud.io/dashboard?id=farnalabs_farna-bootstrapper"><img src="https://sonarcloud.io/api/project_badges/measure?project=farnalabs_farna-bootstrapper&amp;metric=code_smells" alt="Code Smells"/></a>
+  <a href="https://sonarcloud.io/dashboard?id=farnalabs_farna-bootstrapper"><img src="https://sonarcloud.io/api/project_badges/measure?project=farnalabs_farna-bootstrapper&amp;metric=sqale_rating" alt="Maintainability"/></a>
+  <a href="https://sonarcloud.io/dashboard?id=farnalabs_farna-bootstrapper"><img src="https://sonarcloud.io/api/project_badges/measure?project=farnalabs_farna-bootstrapper&amp;metric=reliability_rating" alt="Reliability"/></a>
+  <a href="https://sonarcloud.io/dashboard?id=farnalabs_farna-bootstrapper"><img src="https://sonarcloud.io/api/project_badges/measure?project=farnalabs_farna-bootstrapper&amp;metric=security_rating" alt="Security"/></a>
+</p>
+
 Compile named agent personas and their resources into the configuration a coding harness
 actually reads, and prove that the committed output still matches the source.
 

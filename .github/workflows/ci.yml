@@ -83,6 +83,16 @@ jobs:
       - name: Test with coverage
         run: npm run test:coverage -- --reporter=default --reporter=json --outputFile=vitest-report.json
 
+      # Publish the lcov report so the SonarCloud job below imports it without
+      # re-running the whole suite.
+      - name: Upload coverage report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-lcov
+          path: coverage/lcov.info
+          if-no-files-found: error
+          retention-days: 7
+
       # A green run proves nothing if a suite was deleted, silently skipped,
       # failed to collect, or left a `todo`. This enumerates every
       # tests/**/*.test.ts and requires it in the report, plus a minimum total,
@@ -183,3 +193,44 @@ jobs:
       # moderate; the lock currently reports zero advisories at every level.
       - name: Audit dependencies
         run: npm audit --audit-level=moderate
+
+  sonar:
+    name: SonarCloud
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        # actions/checkout v5.1.0
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          # Full history so SonarCloud can attribute new code to the right
+          # commits; no credential is left behind.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download coverage report
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage-lcov
+          path: coverage
+
+      # Same-repo PRs only (fork PRs do not receive SONAR_TOKEN). The quality
+      # gate wait makes this check red when the new-code gate fails, so a PR
+      # cannot merge with new issues.
+      - name: SonarCloud scan (pull request)
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: https://sonarcloud.io
+        with:
+          args: -Dsonar.qualitygate.wait=true
+
+      # On main we record the analysis but do not fail on the gate (the merge
+      # already happened); the next PR still gates on new code.
+      - name: SonarCloud scan (main)
+        if: github.event_name != 'pull_request'
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: https://sonarcloud.io
