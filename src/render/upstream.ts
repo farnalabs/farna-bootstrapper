@@ -115,16 +115,19 @@ export async function rendererTargetIds(): Promise<RendererTargetId[]> {
 
 async function walk(root: string, current = root): Promise<string[]> {
   const entries = await readdir(current, { withFileTypes: true });
-  const files: string[] = [];
-  for (const entry of entries) {
-    const absolute = join(current, entry.name);
-    if (entry.isDirectory()) {
-      files.push(...(await walk(root, absolute)));
-    } else if (entry.isFile()) {
-      files.push(relative(root, absolute).split(sep).join('/'));
-    }
-  }
-  return files.sort(compareCodepoints);
+  const nested = await Promise.all(
+    entries.map(async (entry) => {
+      const absolute = join(current, entry.name);
+      if (entry.isDirectory()) {
+        return await walk(root, absolute);
+      }
+      if (entry.isFile()) {
+        return [relative(root, absolute).split(sep).join('/')];
+      }
+      return [];
+    }),
+  );
+  return nested.flat().sort(compareCodepoints);
 }
 
 /**
@@ -141,9 +144,7 @@ export class UpstreamRenderTarget implements RenderTarget {
   private cachedIdentity: RendererIdentity | undefined;
 
   identity(): RendererIdentity {
-    if (this.cachedIdentity === undefined) {
-      this.cachedIdentity = installedRendererIdentity(RENDERER_PIN.name);
-    }
+    this.cachedIdentity ??= installedRendererIdentity(RENDERER_PIN.name);
     return { ...this.cachedIdentity };
   }
 

@@ -118,6 +118,11 @@ function capabilityTable(report: CapabilityReport): string[] {
   return lines;
 }
 
+/** The trailing diagnostic code for a permission cell, or empty when there is none. */
+function permissionCodeSuffix(code: string | null): string {
+  return code === null ? '' : ` (${code})`;
+}
+
 function permissionTable(report: CapabilityReport): string[] {
   const keys = permissionCategories();
   const lines: string[] = ['', 'permission keys (per persona, agent mode)'];
@@ -140,9 +145,8 @@ function permissionTable(report: CapabilityReport): string[] {
         continue;
       }
       anyConsequence = true;
-      const code = cell.code === null ? '' : ` (${cell.code})`;
       entries.push(
-        `    ${pad(key, 10)}${emissionGlyph(cell.emission)} ${emissionWord(cell.emission)}${code}`,
+        `    ${pad(key, 10)}${emissionGlyph(cell.emission)} ${emissionWord(cell.emission)}${permissionCodeSuffix(cell.code)}`,
       );
       if (cell.consequence !== null) {
         entries.push(`      ${escapeControlCharacters(cell.consequence)}`);

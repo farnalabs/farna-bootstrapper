@@ -14,7 +14,7 @@ export type RenderTargetName = SupportedTarget;
  * harness says nothing about whether this build can plan, verify or describe
  * them. Only a `SupportedTarget` is ever passed to a render.
  */
-export type RendererTargetId = string;
+export type RendererTargetId = string; // NOSONAR typescript:S6564 — deliberate domain name exported to upstream.ts; removing it is outside this batch
 
 /** The renderer features this product can select. Never the `*` wildcard. */
 export type RenderFeature =

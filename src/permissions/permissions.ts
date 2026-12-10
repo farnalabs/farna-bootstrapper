@@ -46,7 +46,10 @@ export const CLAUDE_TOOL_BY_CATEGORY: Record<'read' | 'write' | 'edit' | 'shell'
     task: 'Agent',
   };
 
-const UNMAPPED_CATEGORIES: readonly PermissionCategory[] = ['network', 'mcp'];
+const UNMAPPED_CATEGORIES: ReadonlySet<PermissionCategory> = new Set<PermissionCategory>([
+  'network',
+  'mcp',
+]);
 
 const RANK: Record<PermissionValue, number> = { allow: 1, ask: 2, deny: 3 };
 
@@ -92,9 +95,7 @@ function expandTools(tools: PermissionTools): Partial<Record<PermissionCategory,
   const star = tools['*'];
   if (star !== undefined) {
     for (const category of PERMISSION_CATEGORIES) {
-      if (expanded[category] === undefined) {
-        expanded[category] = star;
-      }
+      expanded[category] ??= star;
     }
   }
   return expanded;
@@ -213,37 +214,48 @@ export function assertPermissionCategoriesMappable(
   }
 }
 
+type PermissionContext = { persona: string; target: string };
+type EntryMap = Map<string, 'allow' | 'deny'>;
+
 /**
- * Map a persona's resolved permission map onto Claude Code's exact byte form.
- * Every unmapped category refuses with F011 before anything is materialised;
- * `ask` becomes deny (W111). Every mapped category is native here, so no W112.
+ * Record one Claude entry, failing loudly if two mapping sites disagree about
+ * the same entry. Unreachable by construction: every mapped category has its
+ * own tool name and every pattern entry carries its own `Tool(P)` spelling, so
+ * no two mapping sites can disagree. Deny-wins is enforced earlier, per
+ * category and per pattern, by mergeWinner. If a future mapping table breaks
+ * that invariant, fail loudly rather than guess.
  */
-export function mapPermissions(
+function recordEntry(entries: EntryMap, entry: string, value: 'allow' | 'deny'): void {
+  const existing = entries.get(entry);
+  if (existing === undefined) {
+    entries.set(entry, value);
+    return;
+  }
+  if (existing !== value) {
+    throw new Error(
+      `internal invariant violated: permission entry "${entry}" was recorded as both allow and deny`,
+    );
+  }
+}
+
+/** The W111 warning for one `ask` declaration that Claude Code cannot carry. */
+function askDowngradeWarning(context: PermissionContext, subject: string): Warning {
+  return warning({
+    code: 'W111_ASK_DOWNGRADED',
+    persona: context.persona,
+    target: context.target,
+    capability: 'permission',
+    message: `${subject} is declared ask, which ${context.target} has no per-agent surface for; it is emitted as deny`,
+  });
+}
+
+/** Map the resolved per-category values onto the bare tool entries. */
+function mapCategoryValues(
   resolved: ResolvedPermissions,
-  context: { persona: string; target: string },
-): { entries: ClaudePermissionEntries; allowlist: boolean; warnings: Warning[] } {
-  const warnings: Warning[] = [];
-  assertPermissionCategoriesMappable(resolved, context);
-
-  const entries = new Map<string, 'allow' | 'deny'>();
-  const record = (entry: string, value: 'allow' | 'deny'): void => {
-    const existing = entries.get(entry);
-    if (existing === undefined) {
-      entries.set(entry, value);
-      return;
-    }
-    if (existing !== value) {
-      // Unreachable by construction: every mapped category has its own tool
-      // name and every pattern entry carries its own `Tool(P)` spelling, so no
-      // two mapping sites can disagree about one entry. Deny-wins is enforced
-      // earlier, per category and per pattern, by mergeWinner. If a future
-      // mapping table breaks that invariant, fail loudly rather than guess.
-      throw new Error(
-        `internal invariant violated: permission entry "${entry}" was recorded as both allow and deny`,
-      );
-    }
-  };
-
+  context: PermissionContext,
+  entries: EntryMap,
+  warnings: Warning[],
+): void {
   for (const category of PERMISSION_CATEGORIES) {
     const declared = resolved.values[category];
     if (declared === undefined) {
@@ -251,46 +263,45 @@ export function mapPermissions(
     }
     const value = declared.value === 'ask' ? 'deny' : declared.value;
     if (declared.value === 'ask') {
-      warnings.push(
-        warning({
-          code: 'W111_ASK_DOWNGRADED',
-          persona: context.persona,
-          target: context.target,
-          capability: 'permission',
-          message: `${category} is declared ask, which ${context.target} has no per-agent surface for; it is emitted as deny`,
-        }),
-      );
+      warnings.push(askDowngradeWarning(context, category));
     }
     const tool = CLAUDE_TOOL_BY_CATEGORY[category as keyof typeof CLAUDE_TOOL_BY_CATEGORY];
-    record(tool, value === 'allow' ? 'allow' : 'deny');
+    recordEntry(entries, tool, value === 'allow' ? 'allow' : 'deny');
   }
+}
 
+/** The effect a category resolves to, used to gate its allow patterns. */
+function categoryEffect(
+  resolved: ResolvedPermissions,
+  category: PermissionCategory,
+): PermissionValue | undefined {
+  const categoryValue = resolved.values[category]?.value;
+  return categoryValue === 'deny' || categoryValue === 'ask' ? 'deny' : categoryValue;
+}
+
+/** Map the resolved per-category patterns onto `Tool(P)` entries. */
+function mapCategoryPatterns(
+  resolved: ResolvedPermissions,
+  context: PermissionContext,
+  entries: EntryMap,
+  warnings: Warning[],
+): void {
   for (const category of PERMISSION_CATEGORIES) {
     const patterns = resolved.patterns[category];
-    if (patterns === undefined || UNMAPPED_CATEGORIES.includes(category)) {
+    if (patterns === undefined || UNMAPPED_CATEGORIES.has(category)) {
       continue;
     }
     const tool = CLAUDE_TOOL_BY_CATEGORY[category as keyof typeof CLAUDE_TOOL_BY_CATEGORY];
     // Resolve the category before its patterns: an allow pattern under a
     // category that resolves deny would contradict the bare tool entry in the
     // same file. The harness, not this tool, would decide which wins.
-    const categoryValue = resolved.values[category]?.value;
-    const categoryEmitted =
-      categoryValue === 'deny' || categoryValue === 'ask' ? 'deny' : categoryValue;
+    const emitted = categoryEffect(resolved, category);
     for (const [pattern, declared] of Object.entries(patterns)) {
       const value = declared.value === 'ask' ? 'deny' : declared.value;
       if (declared.value === 'ask') {
-        warnings.push(
-          warning({
-            code: 'W111_ASK_DOWNGRADED',
-            persona: context.persona,
-            target: context.target,
-            capability: 'permission',
-            message: `${category}(${pattern}) is declared ask, which ${context.target} has no per-agent surface for; it is emitted as deny`,
-          }),
-        );
+        warnings.push(askDowngradeWarning(context, `${category}(${pattern})`));
       }
-      if (value === 'allow' && categoryEmitted === 'deny') {
+      if (value === 'allow' && emitted === 'deny') {
         warnings.push(
           warning({
             code: 'W106_DENY_WINS',
@@ -303,25 +314,44 @@ export function mapPermissions(
         );
         continue;
       }
-      record(patternEntry(tool, pattern), value);
+      recordEntry(entries, patternEntry(tool, pattern), value);
     }
   }
+}
 
+/** Every category an allow-list opt-in removed, for the no-effect W113 detail. */
+function removedAllowEntries(resolved: ResolvedPermissions): string[] {
+  return PERMISSION_CATEGORIES.flatMap((category) => {
+    const declared = resolved.values[category];
+    return declared !== undefined && declared.value !== 'allow'
+      ? [`${category} (${declared.value} by permission/${declared.source})`]
+      : [];
+  });
+}
+
+/**
+ * Split the entries and report the W113 narrowing. Claude Code's `tools` is an
+ * ALLOW-list, not a set of extra grants: emitting a partial set removes every
+ * tool it does not name. Only a resource that explicitly opts in may narrow the
+ * persona to that list, and the narrowing is reported.
+ *
+ * The effective flag is exactly what decides emission. An explicit opt-in whose
+ * categories all resolve deny/ask leaves no entry to list; emitting `tools: []`
+ * would remove every tool (a silent total lockdown), so the field is omitted and
+ * the no-effect case is reported as W113 rather than dropped silently. This
+ * same effective flag is what the persona's digest records.
+ */
+function assembleClaudeEntries(
+  entries: EntryMap,
+  resolved: ResolvedPermissions,
+  context: PermissionContext,
+  warnings: Warning[],
+): { allow: string[]; deny: string[]; allowlist: boolean } {
   const allow: string[] = [];
   const deny: string[] = [];
   for (const entry of [...entries.keys()].sort(compareCodepoints)) {
     (entries.get(entry) === 'allow' ? allow : deny).push(entry);
   }
-  // Claude Code's `tools` is an ALLOW-list, not a set of extra grants: emitting
-  // a partial set removes every tool it does not name. Only a resource that
-  // explicitly opts in may narrow the persona to that list, and the narrowing
-  // is reported.
-  //
-  // The effective flag is exactly what decides emission. An explicit opt-in
-  // whose categories all resolve deny/ask leaves no entry to list; emitting
-  // `tools: []` would remove every tool (a silent total lockdown), so the field
-  // is omitted and the no-effect case is reported as W113 rather than dropped
-  // silently. This same effective flag is what the persona's digest records.
   const allowlist = resolved.allowlist && allow.length > 0;
   if (allowlist) {
     warnings.push(
@@ -334,12 +364,7 @@ export function mapPermissions(
       }),
     );
   } else if (resolved.allowlist) {
-    const removed = PERMISSION_CATEGORIES.flatMap((category) => {
-      const declared = resolved.values[category];
-      return declared !== undefined && declared.value !== 'allow'
-        ? [`${category} (${declared.value} by permission/${declared.source})`]
-        : [];
-    });
+    const removed = removedAllowEntries(resolved);
     const detail =
       removed.length === 0 ? 'no category resolved allow' : `removed by ${removed.join(', ')}`;
     warnings.push(
@@ -352,6 +377,25 @@ export function mapPermissions(
       }),
     );
   }
+  return { allow, deny, allowlist };
+}
+
+/**
+ * Map a persona's resolved permission map onto Claude Code's exact byte form.
+ * Every unmapped category refuses with F011 before anything is materialised;
+ * `ask` becomes deny (W111). Every mapped category is native here, so no W112.
+ */
+export function mapPermissions(
+  resolved: ResolvedPermissions,
+  context: PermissionContext,
+): { entries: ClaudePermissionEntries; allowlist: boolean; warnings: Warning[] } {
+  const warnings: Warning[] = [];
+  assertPermissionCategoriesMappable(resolved, context);
+
+  const entries: EntryMap = new Map<string, 'allow' | 'deny'>();
+  mapCategoryValues(resolved, context, entries, warnings);
+  mapCategoryPatterns(resolved, context, entries, warnings);
+  const { allow, deny, allowlist } = assembleClaudeEntries(entries, resolved, context, warnings);
   return { entries: { allow, deny }, allowlist, warnings };
 }
 
@@ -390,6 +434,8 @@ const OPENCODE_CATEGORY_ORDER: ReadonlyArray<{
   { key: 'task', action: 'subagent', product: ['task'] },
 ];
 
+type OpencodeCategoryMapping = (typeof OPENCODE_CATEGORY_ORDER)[number];
+
 /** The stricter of two declarations for one OpenCode resource, or the present one. */
 function stricterWinner(a: Winner | undefined, b: Winner | undefined): Winner | undefined {
   if (a === undefined) {
@@ -399,6 +445,167 @@ function stricterWinner(a: Winner | undefined, b: Winner | undefined): Winner | 
     return a;
   }
   return RANK[b.value] > RANK[a.value] ? b : a;
+}
+
+/** The stricter winner across every product category backing one OpenCode resource. */
+function stricterAcross(
+  products: readonly PermissionCategory[],
+  lookup: (product: PermissionCategory) => Winner | undefined,
+): Winner | undefined {
+  return products
+    .map((product) => lookup(product))
+    .reduce<Winner | undefined>((acc, entry) => stricterWinner(acc, entry), undefined);
+}
+
+/** Resolve one declaration to an OpenCode effect, reporting W111 for `ask`. */
+function opencodeEffect(
+  declared: Winner,
+  subject: string,
+  context: PermissionContext,
+  warnings: Warning[],
+): OpencodePermissionEffect {
+  if (declared.value !== 'ask') {
+    return declared.value;
+  }
+  warnings.push(
+    warning({
+      code: 'W111_ASK_DOWNGRADED',
+      persona: context.persona,
+      target: context.target,
+      capability: 'permission',
+      message: `${subject} is declared ask, which ${context.target} has no measured surface for; it is emitted as deny`,
+    }),
+  );
+  return 'deny';
+}
+
+/**
+ * One entry per resource declared for an OpenCode category, remembering which
+ * product categories declared it so the stricter value wins and W112 can be
+ * attributed. Insertion order is the source declaration order.
+ */
+function collectByResource(
+  mapping: OpencodeCategoryMapping,
+  resolved: ResolvedPermissions,
+): Map<string, Partial<Record<PermissionCategory, Winner>>> {
+  const byResource = new Map<string, Partial<Record<PermissionCategory, Winner>>>();
+  const remember = (product: PermissionCategory, resource: string, declared: Winner): void => {
+    const bucket = byResource.get(resource) ?? {};
+    bucket[product] = declared;
+    byResource.set(resource, bucket);
+  };
+  for (const product of mapping.product) {
+    const categoryWinner = resolved.values[product];
+    if (categoryWinner !== undefined) {
+      remember(product, '*', categoryWinner);
+    }
+    for (const [resource, declared] of Object.entries(resolved.patterns[product] ?? {})) {
+      remember(product, resource, declared);
+    }
+  }
+  return byResource;
+}
+
+/**
+ * The catch-all first, then every pattern in its source declaration order.
+ * `byResource` is insertion-ordered and never codepoint-sorted.
+ */
+function orderedResourceEffects(
+  byResource: Map<string, Partial<Record<PermissionCategory, Winner>>>,
+  mapping: OpencodeCategoryMapping,
+  catchAllEffect: OpencodePermissionEffect | undefined,
+  context: PermissionContext,
+  warnings: Warning[],
+): Array<[string, OpencodePermissionEffect]> {
+  const ordered: Array<[string, OpencodePermissionEffect]> = [];
+  if (catchAllEffect !== undefined) {
+    ordered.push(['*', catchAllEffect]);
+  }
+  for (const [resource, winners] of byResource) {
+    if (resource === '*') {
+      continue;
+    }
+    const merged = stricterAcross(mapping.product, (product) => winners[product]);
+    if (merged === undefined) {
+      continue;
+    }
+    ordered.push([
+      resource,
+      opencodeEffect(merged, `${mapping.key}(${resource})`, context, warnings),
+    ]);
+  }
+  return ordered;
+}
+
+/**
+ * A deny catch-all wins: emitting an allow pattern after it would re-allow what
+ * the persona denied, and the harness, not this tool, would decide.
+ */
+function withoutDeniedAllows(
+  ordered: Array<[string, OpencodePermissionEffect]>,
+  mapping: OpencodeCategoryMapping,
+  catchAllEffect: OpencodePermissionEffect | undefined,
+  context: PermissionContext,
+  warnings: Warning[],
+): Array<[string, OpencodePermissionEffect]> {
+  const emitted: Array<[string, OpencodePermissionEffect]> = [];
+  for (const [resource, effect] of ordered) {
+    if (resource !== '*' && catchAllEffect === 'deny' && effect === 'allow') {
+      warnings.push(
+        warning({
+          code: 'W106_DENY_WINS',
+          persona: context.persona,
+          target: context.target,
+          capability: 'permission',
+          severity: 'medium',
+          message: `${mapping.key} resolves deny, so the allow pattern "${resource}" is not emitted`,
+        }),
+      );
+      continue;
+    }
+    emitted.push([resource, effect]);
+  }
+  return emitted;
+}
+
+/**
+ * W112 is computed from the emitted edit records, per resource: an allow that
+ * exists only because `write` folded into `edit` is a widening. A record whose
+ * emitted effect is deny is never a widening, and an unrelated edit allow
+ * elsewhere does not cover a resource it does not name.
+ */
+function pushWriteFoldedWarnings(
+  emitted: Array<[string, OpencodePermissionEffect]>,
+  resolved: ResolvedPermissions,
+  context: PermissionContext,
+  warnings: Warning[],
+): void {
+  const editCatchAll = resolved.values['edit'];
+  for (const [resource, effect] of emitted) {
+    if (effect !== 'allow') {
+      continue;
+    }
+    const writeWinner =
+      resource === '*' ? resolved.values['write'] : resolved.patterns['write']?.[resource];
+    if (writeWinner?.value !== 'allow') {
+      continue;
+    }
+    const editWinner = resource === '*' ? editCatchAll : resolved.patterns['edit']?.[resource];
+    const coveredByEdit =
+      editWinner !== undefined || (resource !== '*' && editCatchAll?.value === 'allow');
+    if (coveredByEdit) {
+      continue;
+    }
+    warnings.push(
+      warning({
+        code: 'W112_PERMISSION_LOSSY',
+        persona: context.persona,
+        target: context.target,
+        capability: 'permission',
+        message: `write is carried as edit on ${context.target}: the allow for edit "${resource}" comes from write and an allow also permits modifying existing files; declare edit to state that intent`,
+      }),
+    );
+  }
 }
 
 /**
@@ -417,135 +624,37 @@ function stricterWinner(a: Winner | undefined, b: Winner | undefined): Winner | 
  */
 export function mapOpencodePermissions(
   resolved: ResolvedPermissions,
-  context: { persona: string; target: string },
+  context: PermissionContext,
 ): OpencodePermissionMapping {
   const warnings: Warning[] = [];
   assertPermissionCategoriesMappable(resolved, context);
 
-  const effective = (declared: Winner, subject: string): OpencodePermissionEffect => {
-    if (declared.value !== 'ask') {
-      return declared.value;
-    }
-    warnings.push(
-      warning({
-        code: 'W111_ASK_DOWNGRADED',
-        persona: context.persona,
-        target: context.target,
-        capability: 'permission',
-        message: `${subject} is declared ask, which ${context.target} has no measured surface for; it is emitted as deny`,
-      }),
-    );
-    return 'deny';
-  };
-
   const source: OpencodePermissionCategory[] = [];
   const records: OpencodePermissionRecord[] = [];
   for (const mapping of OPENCODE_CATEGORY_ORDER) {
-    // One entry per emitted resource, remembering which product categories
-    // declared it so the stricter value wins and W112 can be attributed.
-    const byResource = new Map<string, Partial<Record<PermissionCategory, Winner>>>();
-    const remember = (product: PermissionCategory, resource: string, declared: Winner): void => {
-      const bucket = byResource.get(resource) ?? {};
-      bucket[product] = declared;
-      byResource.set(resource, bucket);
-    };
-    for (const product of mapping.product) {
-      const categoryWinner = resolved.values[product];
-      if (categoryWinner !== undefined) {
-        remember(product, '*', categoryWinner);
-      }
-      for (const [resource, declared] of Object.entries(resolved.patterns[product] ?? {})) {
-        remember(product, resource, declared);
-      }
-    }
+    const byResource = collectByResource(mapping, resolved);
     if (byResource.size === 0) {
       continue;
     }
 
     const catchAll = byResource.get('*');
-    const catchAllWinner = mapping.product
-      .map((product) => catchAll?.[product])
-      .reduce<Winner | undefined>((acc, entry) => stricterWinner(acc, entry), undefined);
+    const catchAllWinner = stricterAcross(mapping.product, (product) => catchAll?.[product]);
     const catchAllEffect =
-      catchAllWinner === undefined ? undefined : effective(catchAllWinner, mapping.key);
+      catchAllWinner === undefined
+        ? undefined
+        : opencodeEffect(catchAllWinner, mapping.key, context, warnings);
 
-    // The catch-all is first, then every pattern in its source declaration
-    // order. `byResource` is insertion-ordered and never codepoint-sorted.
-    const ordered: Array<[string, OpencodePermissionEffect]> = [];
-    if (catchAllEffect !== undefined) {
-      ordered.push(['*', catchAllEffect]);
-    }
-    for (const [resource, winners] of byResource) {
-      if (resource === '*') {
-        continue;
-      }
-      const merged = mapping.product
-        .map((product) => winners[product])
-        .reduce<Winner | undefined>((acc, entry) => stricterWinner(acc, entry), undefined);
-      if (merged === undefined) {
-        continue;
-      }
-      ordered.push([resource, effective(merged, `${mapping.key}(${resource})`)]);
-    }
+    const ordered = orderedResourceEffects(byResource, mapping, catchAllEffect, context, warnings);
+    const emitted = withoutDeniedAllows(ordered, mapping, catchAllEffect, context, warnings);
 
-    // A deny catch-all wins: emitting an allow pattern after it would re-allow
-    // what the persona denied, and the harness, not this tool, would decide.
-    const emitted: Array<[string, OpencodePermissionEffect]> = [];
-    for (const [resource, effect] of ordered) {
-      if (resource !== '*' && catchAllEffect === 'deny' && effect === 'allow') {
-        warnings.push(
-          warning({
-            code: 'W106_DENY_WINS',
-            persona: context.persona,
-            target: context.target,
-            capability: 'permission',
-            severity: 'medium',
-            message: `${mapping.key} resolves deny, so the allow pattern "${resource}" is not emitted`,
-          }),
-        );
-        continue;
-      }
-      emitted.push([resource, effect]);
-    }
-
-    // W112 is computed from the emitted edit records, per resource: an allow
-    // that exists only because `write` folded into `edit` is a widening. A
-    // record whose emitted effect is deny is never a widening, and an unrelated
-    // edit allow elsewhere does not cover a resource it does not name.
     if (mapping.key === 'edit') {
-      const editCatchAll = resolved.values['edit'];
-      for (const [resource, effect] of emitted) {
-        if (effect !== 'allow') {
-          continue;
-        }
-        const writeWinner =
-          resource === '*' ? resolved.values['write'] : resolved.patterns['write']?.[resource];
-        if (writeWinner?.value !== 'allow') {
-          continue;
-        }
-        const editWinner = resource === '*' ? editCatchAll : resolved.patterns['edit']?.[resource];
-        const coveredByEdit =
-          editWinner !== undefined || (resource !== '*' && editCatchAll?.value === 'allow');
-        if (coveredByEdit) {
-          continue;
-        }
-        warnings.push(
-          warning({
-            code: 'W112_PERMISSION_LOSSY',
-            persona: context.persona,
-            target: context.target,
-            capability: 'permission',
-            message: `write is carried as edit on ${context.target}: the allow for edit "${resource}" comes from write and an allow also permits modifying existing files; declare edit to state that intent`,
-          }),
-        );
-      }
+      pushWriteFoldedWarnings(emitted, resolved, context, warnings);
     }
 
-    const entry: OpencodePermissionCategory = { key: mapping.key, patterns: emitted };
+    source.push({ key: mapping.key, patterns: emitted });
     for (const [resource, effect] of emitted) {
       records.push({ action: mapping.action, resource, effect });
     }
-    source.push(entry);
   }
 
   return { source, records, warnings };

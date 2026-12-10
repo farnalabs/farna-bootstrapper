@@ -259,9 +259,8 @@ export async function prepareRender(
 
   const targets: PreparedTarget[] = [];
   for (const target of configuredTargets(config)) {
-    targets.push(await prepareTarget(renderer, config, tree, target, selection));
+    targets.push(await prepareTarget(renderer, config, tree, target, selection)); // NOSONAR typescript:S9382 — targets cannot render in parallel: the renderer holds a process-wide cwd lock, so concurrency would give no speedup and would start later targets after an earlier one failed instead of stopping at the first
   }
-
   // Guidance is one workspace profile: the root instruction file has one owner.
   // Two configured targets would each resolve their own live persona and race
   // for the same root, so this slice refuses the combination rather than

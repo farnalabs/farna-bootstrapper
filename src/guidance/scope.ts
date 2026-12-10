@@ -50,7 +50,7 @@ export function scopeEntryProblem(entry: string): string | undefined {
   if (segments.includes('..')) {
     return 'scope entry contains ".." and is not root-confined';
   }
-  if (segments.some((segment) => segment === '')) {
+  if (segments.includes('')) {
     return 'scope entry contains an empty path segment';
   }
   return undefined;
@@ -142,6 +142,34 @@ export function matchScopes(scopes: readonly string[], repoRelative: string): Sc
 }
 
 /**
+ * Refuse a symlink at any level of a path. A missing level is skipped: a path
+ * that does not exist yet is still a valid selector question. Levels are walked
+ * root-first, so the refusal always names the first symlinked segment.
+ */
+async function assertNoSymlinkAlong(root: string, segments: readonly string[]): Promise<void> {
+  let walked = '';
+  for (const [index, segment] of segments.entries()) {
+    walked = walked === '' ? segment : `${walked}/${segment}`;
+    let stats: Stats;
+    try {
+      stats = await lstat(join(root, ...segments.slice(0, index + 1))); // NOSONAR typescript:S9382 — walked root-first so a symlink refusal names the same (first) segment on every run
+    } catch (error) {
+      // A path that does not exist yet is still a valid selector question.
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+        continue;
+      }
+      throw error;
+    }
+    if (stats.isSymbolicLink()) {
+      throw pathUnsafe(`symlink not allowed: ${walked}`, {
+        subject: walked,
+        action: 'explain a real path inside the repository, not a symbolic link',
+      });
+    }
+  }
+}
+
+/**
  * Resolve an `--explain` path to a repo-relative, `/`-normalised path.
  *
  * An absolute input is accepted only when it lies in the canonical repository
@@ -166,26 +194,7 @@ export async function resolveExplainPath(repoRoot: string, input: string): Promi
     });
   }
   const segments = rel === '' ? [] : rel.split(sep);
-  let walked = '';
-  for (const [index, segment] of segments.entries()) {
-    walked = walked === '' ? segment : `${walked}/${segment}`;
-    let stats: Stats;
-    try {
-      stats = await lstat(join(root, ...segments.slice(0, index + 1)));
-    } catch (error) {
-      // A path that does not exist yet is still a valid selector question.
-      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
-        continue;
-      }
-      throw error;
-    }
-    if (stats.isSymbolicLink()) {
-      throw pathUnsafe(`symlink not allowed: ${walked}`, {
-        subject: walked,
-        action: 'explain a real path inside the repository, not a symbolic link',
-      });
-    }
-  }
+  await assertNoSymlinkAlong(root, segments);
   const normalised = segments.join('/');
   if (normalised.split('/').includes('..')) {
     throw invalidConfig('--explain path cannot traverse ".."', {

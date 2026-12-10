@@ -266,11 +266,11 @@ export async function runInit(repoRoot: string): Promise<InitResult> {
     for (const entry of [...sharedWrites].reverse()) {
       try {
         if (entry.original === undefined) {
-          await rm(entry.path, { force: true });
+          await rm(entry.path, { force: true }); // NOSONAR typescript:S9382 — rollback restores shared files in reverse order and must continue past a failed entry
         } else {
           // Raw bytes: the file may not be UTF-8, and a text round-trip would
           // write back a replaced U+FFFD instead of the original byte.
-          await writeFile(entry.path, entry.original);
+          await writeFile(entry.path, entry.original); // NOSONAR typescript:S9382 — rollback restores shared files in reverse order and must continue past a failed entry
         }
       } catch {
         // Best effort: the typed error below still names the failing path.
@@ -278,14 +278,14 @@ export async function runInit(repoRoot: string): Promise<InitResult> {
     }
     for (const file of [...createdFiles].reverse()) {
       try {
-        await rm(file, { force: true });
+        await rm(file, { force: true }); // NOSONAR typescript:S9382 — rollback removes created files in reverse creation order and continues past a failure
       } catch {
         // Best effort.
       }
     }
     for (const directory of [...createdDirectories].reverse()) {
       try {
-        await rmdir(directory);
+        await rmdir(directory); // NOSONAR typescript:S9382 — rollback removes created directories deepest-first, and a failure must not skip its siblings
       } catch {
         // A non-empty directory means something other than init wrote to it.
       }

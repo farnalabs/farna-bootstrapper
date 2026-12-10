@@ -77,6 +77,49 @@ export async function readBoundedBytes(
   }
 }
 
+/** The sequence shape implied by a UTF-8 lead byte. */
+type LeadByte = { continuation: number; codepoint: number; minimum: number };
+
+type ContinuationOutcome = { kind: 'valid' } | { kind: 'invalid'; at: number };
+
+/** Classify a lead byte, or `undefined` when it cannot start a sequence. */
+function leadByteInfo(lead: number): LeadByte | undefined {
+  if (lead >= 0xc2 && lead <= 0xdf) {
+    return { continuation: 1, codepoint: lead & 0x1f, minimum: 0x80 };
+  }
+  if (lead >= 0xe0 && lead <= 0xef) {
+    return { continuation: 2, codepoint: lead & 0x0f, minimum: 0x800 };
+  }
+  if (lead >= 0xf0 && lead <= 0xf4) {
+    return { continuation: 3, codepoint: lead & 0x07, minimum: 0x10000 };
+  }
+  return undefined;
+}
+
+/** Read and validate the continuation bytes of one sequence. */
+function continuationOutcome(
+  bytes: Uint8Array,
+  index: number,
+  lead: LeadByte,
+): ContinuationOutcome {
+  if (index + lead.continuation >= bytes.length) {
+    return { kind: 'invalid', at: index };
+  }
+  let codepoint = lead.codepoint;
+  for (let step = 1; step <= lead.continuation; step += 1) {
+    const byte = bytes[index + step];
+    if (byte === undefined || (byte & 0xc0) !== 0x80) {
+      return { kind: 'invalid', at: index + step };
+    }
+    codepoint = (codepoint << 6) | (byte & 0x3f);
+  }
+  const surrogate = codepoint >= 0xd800 && codepoint <= 0xdfff;
+  if (codepoint < lead.minimum || codepoint > 0x10ffff || surrogate) {
+    return { kind: 'invalid', at: index };
+  }
+  return { kind: 'valid' };
+}
+
 /** The first byte offset of an invalid UTF-8 sequence, or `undefined`. */
 export function firstInvalidUtf8Offset(bytes: Uint8Array): number | undefined {
   let index = 0;
@@ -89,39 +132,15 @@ export function firstInvalidUtf8Offset(bytes: Uint8Array): number | undefined {
       index += 1;
       continue;
     }
-    let continuation: number;
-    let codepoint: number;
-    let minimum: number;
-    if (lead >= 0xc2 && lead <= 0xdf) {
-      continuation = 1;
-      codepoint = lead & 0x1f;
-      minimum = 0x80;
-    } else if (lead >= 0xe0 && lead <= 0xef) {
-      continuation = 2;
-      codepoint = lead & 0x0f;
-      minimum = 0x800;
-    } else if (lead >= 0xf0 && lead <= 0xf4) {
-      continuation = 3;
-      codepoint = lead & 0x07;
-      minimum = 0x10000;
-    } else {
+    const leadInfo = leadByteInfo(lead);
+    if (leadInfo === undefined) {
       return index;
     }
-    if (index + continuation >= bytes.length) {
-      return index;
+    const outcome = continuationOutcome(bytes, index, leadInfo);
+    if (outcome.kind === 'invalid') {
+      return outcome.at;
     }
-    for (let step = 1; step <= continuation; step += 1) {
-      const byte = bytes[index + step];
-      if (byte === undefined || (byte & 0xc0) !== 0x80) {
-        return index + step;
-      }
-      codepoint = (codepoint << 6) | (byte & 0x3f);
-    }
-    const surrogate = codepoint >= 0xd800 && codepoint <= 0xdfff;
-    if (codepoint < minimum || codepoint > 0x10ffff || surrogate) {
-      return index;
-    }
-    index += continuation + 1;
+    index += leadInfo.continuation + 1;
   }
   return undefined;
 }

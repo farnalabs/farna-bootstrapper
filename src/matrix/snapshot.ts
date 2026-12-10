@@ -157,12 +157,10 @@ function guidanceCell(testId: string): CapabilityCell {
 }
 
 function claudeWorkspaceOnly(kind: string): string {
-  switch (kind) {
-    case 'mcp':
-      return 'claudecode configures MCP servers at the workspace level in .mcp.json, not per agent, so an agent mode persona loses its server; profile mode carries it';
-    default:
-      return 'claudecode carries hooks at the workspace level in .claude/settings.json, so an agent mode persona loses its hook (W101, high); profile mode carries every phase except a matcher on stop';
+  if (kind === 'mcp') {
+    return 'claudecode configures MCP servers at the workspace level in .mcp.json, not per agent, so an agent mode persona loses its server; profile mode carries it';
   }
+  return 'claudecode carries hooks at the workspace level in .claude/settings.json, so an agent mode persona loses its hook (W101, high); profile mode carries every phase except a matcher on stop';
 }
 
 function opencodeWorkspaceOnly(kind: string, target: string): string {
@@ -347,6 +345,12 @@ export function verifySnapshot(snapshot: CapabilitySnapshot, rendererVersion?: s
       },
     );
   }
+  assertSupportedTargetIds(snapshot);
+  assertOneRowPerSupportedTarget(snapshot);
+  assertPromisedCellsMeasured(snapshot);
+}
+
+function assertSupportedTargetIds(snapshot: CapabilitySnapshot): void {
   // `TargetMatrix.id` is `SupportedTarget`, so a foreign id can only arrive
   // through a cast. The type alone is not a runtime guard: without this check
   // a snapshot with an appended `cursor` row was accepted and the extra row
@@ -365,6 +369,9 @@ export function verifySnapshot(snapshot: CapabilitySnapshot, rendererVersion?: s
       );
     }
   }
+}
+
+function assertOneRowPerSupportedTarget(snapshot: CapabilitySnapshot): void {
   const ids = snapshot.targets.map((target) => target.id);
   for (const supported of SUPPORTED_TARGETS) {
     const matches = ids.filter((id) => id === supported).length;
@@ -379,6 +386,9 @@ export function verifySnapshot(snapshot: CapabilitySnapshot, rendererVersion?: s
       );
     }
   }
+}
+
+function assertPromisedCellsMeasured(snapshot: CapabilitySnapshot): void {
   for (const target of snapshot.targets) {
     if (target.status !== 'promised') {
       continue;

@@ -76,31 +76,47 @@ export function structuredOwnedDigest(
   return { sha256: sha256Hex(canonical), size: Buffer.byteLength(canonical) };
 }
 
+function isTriviaWhitespace(character: string | undefined): boolean {
+  return character === ' ' || character === '\t' || character === '\r' || character === '\n';
+}
+
+/** The index just past a `//` line comment that starts at `index`, or `undefined`. */
+function skipLineComment(text: string, index: number): number | undefined {
+  if (text[index] !== '/' || text[index + 1] !== '/') {
+    return undefined;
+  }
+  let next = index + 2;
+  while (next < text.length && text[next] !== '\n') {
+    next += 1;
+  }
+  return next;
+}
+
+/** The index just past a block comment that starts at `index`, or `undefined`. */
+function skipBlockComment(text: string, index: number): number | undefined {
+  if (text[index] !== '/' || text[index + 1] !== '*') {
+    return undefined;
+  }
+  let next = index + 2;
+  while (next < text.length && !(text[next] === '*' && text[next + 1] === '/')) {
+    next += 1;
+  }
+  return next + 2;
+}
+
 /** Skip whitespace and comments forward, so a separator can be found exactly. */
 function skipTrivia(text: string, from: number): number {
   let index = from;
   while (index < text.length) {
-    const character = text[index];
-    if (character === ' ' || character === '\t' || character === '\r' || character === '\n') {
+    if (isTriviaWhitespace(text[index])) {
       index += 1;
       continue;
     }
-    if (character === '/' && text[index + 1] === '/') {
-      index += 2;
-      while (index < text.length && text[index] !== '\n') {
-        index += 1;
-      }
-      continue;
+    const afterComment = skipLineComment(text, index) ?? skipBlockComment(text, index);
+    if (afterComment === undefined) {
+      return index;
     }
-    if (character === '/' && text[index + 1] === '*') {
-      index += 2;
-      while (index < text.length && !(text[index] === '*' && text[index + 1] === '/')) {
-        index += 1;
-      }
-      index += 2;
-      continue;
-    }
-    return index;
+    index = afterComment;
   }
   return index;
 }
@@ -221,7 +237,7 @@ function insertStructuredKey(
     const content = `\n${indent}${JSON.stringify(key)}: ${formatValue(value, indent)}\n${rootIndent}`;
     return applyEdits(text, [{ offset: close, length: 0, content }]);
   }
-  const last = requireNode(properties[properties.length - 1], subject);
+  const last = requireNode(properties.at(-1), subject);
   const indent =
     properties
       .map((property) => lineIndent(text, property.offset))

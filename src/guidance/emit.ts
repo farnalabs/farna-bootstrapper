@@ -73,6 +73,18 @@ function nativeRouterLine(unit: ResolvedGuidance): string {
   return `- \`${unit.id}\` -> read \`${guidanceNativePath(directory)}\` for work under \`${directory}\` when it touches ${scopeList(unit)}. ${unit.displayName}.`;
 }
 
+/**
+ * Drop every trailing newline. A linear scan rather than an anchored regular
+ * expression, so a body with a long newline tail is stripped in one pass.
+ */
+function stripTrailingNewlines(text: string): string {
+  let end = text.length;
+  while (end > 0 && text[end - 1] === '\n') {
+    end -= 1;
+  }
+  return text.slice(0, end);
+}
+
 /** The whole root instruction file for a generated profile. */
 export function renderGuidanceRoot(source: ResolvedSource): string {
   const persona = source.personas[0];
@@ -90,14 +102,14 @@ export function renderGuidanceRoot(source: ResolvedSource): string {
       '## Scoped guidance',
       '',
       'Read a scoped file when your work touches one of its paths.',
+      '',
     );
-    lines.push('');
     for (const unit of routed) {
       lines.push(unit.emit === 'native' ? nativeRouterLine(unit) : routerLine(unit));
     }
     lines.push('');
   }
-  return `${lines.join('\n').replace(/\n+$/, '')}\n`;
+  return `${stripTrailingNewlines(lines.join('\n'))}\n`;
 }
 
 /** The whole file for one router-emitted scoped guidance unit. */

@@ -247,7 +247,7 @@ describe('doctor', () => {
       expect(lenient.ok).toBe(true);
 
       const strict = await runDoctor(warned.root, { strict: true });
-      expect(strict.warnings.length).toBe(lenient.warnings.length);
+      expect(strict.warnings).toHaveLength(lenient.warnings.length);
       expect(strict.strict).toEqual({
         enabled: true,
         failed: true,

@@ -233,7 +233,9 @@ async function inspectPlan(
 ): Promise<Map<string, ManagedTarget>> {
   const inspected = new Map<string, ManagedTarget>();
   for (const file of files) {
-    inspected.set(file.path, await inspectManagedTarget(cwd, file.path));
+    // Plan order is observable: when a directory is unreadable, the first
+    // planned path is the one the refusal names (tests/unit/fs-errors.test.ts).
+    inspected.set(file.path, await inspectManagedTarget(cwd, file.path)); // NOSONAR typescript:S9382 — plan order decides which unreadable path the refusal names
   }
   return inspected;
 }
@@ -478,7 +480,7 @@ export async function runGenerate(
       prepared,
       recorded.lockfile,
       committed.statuses,
-      removed.sort((a, b) => compareCodepoints(a.path, b.path)),
+      removed.toSorted((a, b) => compareCodepoints(a.path, b.path)),
       adopted,
       false,
       strict,
