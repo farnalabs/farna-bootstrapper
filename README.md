@@ -1,4 +1,4 @@
-# farna-bootstrapper
+# Farna Bootstrapper
 
 <p align="center">
   <img src="docs/assets/farna-bootstrapper-lockup-card-light.svg" width="470" alt="Farna Bootstrapper logo">
