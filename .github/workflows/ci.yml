@@ -309,6 +309,46 @@ jobs:
         with:
           args: -Dsonar.qualitygate.wait=true
 
+      # Hard zero: a PR may introduce no new unresolved SonarCloud issue of any
+      # type or severity. The quality-gate wait above is ratings-based, so this
+      # closes the gap where MINOR/MAJOR code smells could accumulate silently.
+      # Fix the issue, or add a narrow scoped sonar.issue.ignore for an
+      # intentional/known false positive. There is no baseline to raise.
+      - name: No new SonarCloud issues (PR)
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          SONAR_HOST="https://sonarcloud.io"
+          SONAR_COMPONENT="farnalabs_farna-bootstrapper"
+          API="${SONAR_HOST}/api/issues/search?organization=farnalabs&componentKeys=${SONAR_COMPONENT}&pullRequest=${PR_NUMBER}&resolved=false&ps=1"
+          total=""
+          for _ in 1 2 3 4 5 6; do
+            body="$(mktemp)"
+            http="$(curl -sS --max-time 30 -u "${SONAR_TOKEN}:" -o "$body" -w '%{http_code}' "$API" || true)"
+            if [ "$http" = "200" ]; then
+              parsed="$(jq -r '.total' "$body" 2>/dev/null || true)"
+              if [[ "$parsed" =~ ^[0-9]+$ ]]; then
+                total="$parsed"
+                rm -f "$body"
+                break
+              fi
+            fi
+            rm -f "$body"
+            sleep 10
+          done
+          if [ -z "$total" ]; then
+            echo "::error::Could not read the PR's SonarCloud issue total after retries; failing closed."
+            exit 1
+          fi
+          if [ "$total" -gt 0 ]; then
+            echo "::error::PR ${PR_NUMBER} introduces ${total} new unresolved SonarCloud issue(s). Fix them, or add a narrow scoped sonar.issue.ignore for an intentional/known false positive. There is no baseline to raise."
+            exit 1
+          fi
+          echo "No new SonarCloud issues on PR ${PR_NUMBER}."
+
       # On main we record the analysis but do not fail on the gate (the merge
       # already happened); the next PR still gates on new code.
       - name: SonarCloud scan (main)
