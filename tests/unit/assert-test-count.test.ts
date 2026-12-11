@@ -16,7 +16,11 @@ type Report = {
   numFailedTests: number;
   numPendingTests: number;
   numTodoTests: number;
-  testResults: Array<{ name: string; assertionResults: Array<{ status: string }> }>;
+  testResults: Array<{
+    name: string;
+    status?: string;
+    assertionResults: Array<{ status: string }>;
+  }>;
 };
 
 function passed(count: number): Array<{ status: string }> {
@@ -105,6 +109,20 @@ describe('the test-count gate', () => {
     const result = await runGate(report({ numPassedTests: 150 }));
     expect(result.code).toBe(1);
     expect(result.stderr).toContain('does not account for the total');
+  });
+
+  it('fails when a test file failed to start, even with no failed test', async () => {
+    const base = report();
+    const result = await runGate(
+      report({
+        testResults: [
+          ...base.testResults,
+          { name: '/repo/tests/cli/cli.test.ts', status: 'failed', assertionResults: [] },
+        ],
+      }),
+    );
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('test file failed: /repo/tests/cli/cli.test.ts');
   });
 
   it('matches a real-renderer suite on a Windows-shaped path', async () => {

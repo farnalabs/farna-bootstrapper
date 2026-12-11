@@ -106,6 +106,14 @@ if (todo > 0) {
 const testResults = Array.isArray(report.testResults) ? report.testResults : [];
 const ranSuites = new Set(testResults.map((entry) => String(entry.name).replaceAll('\\', '/')));
 
+// A file whose setup hook throws is marked failed but adds nothing to
+// `numFailedTests`: its tests are reported as skipped.
+for (const entry of testResults) {
+  if (entry.status === 'failed') {
+    failures.push(`test file failed: ${entry.name}`);
+  }
+}
+
 // Every test FILE on disk must appear in the report. This is what catches a
 // suite that exists but did not collect. Deleting a suite needs the manifest:
 // a file removed from disk also leaves the disk enumeration and the report, so
