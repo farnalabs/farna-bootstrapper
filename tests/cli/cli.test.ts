@@ -5,6 +5,7 @@ import { promisify } from 'node:util';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildProgram } from '../../src/cli/program.js';
 import { FakeRenderTarget } from '../support/fake-renderer.js';
+import { NPM, NPM_PREFIX } from '../support/npm.js';
 import {
   createEmptyTempDir,
   createTempRepo,
@@ -19,7 +20,6 @@ const execFileAsync = promisify(execFile);
 vi.setConfig({ testTimeout: 20_000 });
 const ROOT = process.cwd();
 const CLI = join(ROOT, 'dist', 'cli', 'main.js');
-const NPM = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 
 type CliRun = { code: number; stdout: string; stderr: string };
 
@@ -123,7 +123,7 @@ async function downgradeLock(repo: TempRepo): Promise<void> {
 
 describe('the built CLI', () => {
   beforeAll(async () => {
-    await execFileAsync(NPM, ['run', 'build'], { cwd: ROOT, timeout: 180_000 });
+    await execFileAsync(NPM, [...NPM_PREFIX, 'run', 'build'], { cwd: ROOT, timeout: 180_000 });
   }, 180_000);
 
   it('documents the supported OpenCode major and the five commands in --help', async () => {
