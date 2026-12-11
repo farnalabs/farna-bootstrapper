@@ -268,13 +268,13 @@ describe('the capability page generator', () => {
     expect(page).toContain('[?] not measured');
   });
 
-  it('runs the staleness gate in both CI jobs against the real build', () => {
+  it('runs the staleness gate in every CI test job against the real build', () => {
     const ci = readFileSync(join(ROOT, '.github', 'workflows', 'ci.yml'), 'utf8');
     const steps = ci
       .split('\n')
       .map((line) => line.trim())
       .filter((line) => line === 'run: node scripts/capability-page.mjs --check');
-    expect(steps).toHaveLength(2);
+    expect(steps).toHaveLength(3);
   });
 
   it('names an existing test for every permission key', () => {

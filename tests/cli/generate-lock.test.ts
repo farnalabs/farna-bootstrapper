@@ -3,12 +3,12 @@ import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { NPM, NPM_PREFIX } from '../support/npm.js';
 import { createEmptyTempDir } from '../support/temp-repo.js';
 
 const execFileAsync = promisify(execFile);
 const ROOT = process.cwd();
 const DRIVER = join(ROOT, 'tests', 'support', 'lock-holder.mjs');
-const NPM = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 
 async function runDriver(repoRoot: string, result: string, mode: 'hold' | 'try'): Promise<void> {
   await execFileAsync(process.execPath, [DRIVER, repoRoot, result, mode], {
@@ -38,7 +38,7 @@ async function waitForResult(result: string, text: string): Promise<void> {
 
 describe('the generate lock across processes', () => {
   beforeAll(async () => {
-    await execFileAsync(NPM, ['run', 'build'], { cwd: ROOT, timeout: 180_000 });
+    await execFileAsync(NPM, [...NPM_PREFIX, 'run', 'build'], { cwd: ROOT, timeout: 180_000 });
   }, 180_000);
 
   it('admits exactly one holder out of eight concurrent processes', async () => {

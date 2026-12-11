@@ -55,7 +55,7 @@ What each gate is for:
 | `pack` / `publish-check` | the exact package npm will publish, without publishing it |
 
 `test:coverage` runs the same `vitest run` with V8 coverage over `src/**` and publishes a text table
-and `coverage/lcov.info`. It is the Linux CI test step; the macOS job runs plain `npm test`. The
+and `coverage/lcov.info`. It is the Linux CI test step; the macOS and Windows jobs run plain `npm test`. The
 floors live in `vitest.config.ts` and are the measured figures rounded down to whole percent
 (currently statements 89, branches 80, functions 95, lines 89). Raise a floor deliberately when
 coverage improves; never lower one, skip a test, or delete one to make a red run pass.

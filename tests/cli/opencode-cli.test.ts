@@ -3,12 +3,12 @@ import { appendFile, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { NPM, NPM_PREFIX } from '../support/npm.js';
 import { createTempRepo } from '../support/temp-repo.js';
 
 const execFileAsync = promisify(execFile);
 const ROOT = process.cwd();
 const CLI = join(ROOT, 'dist', 'cli', 'main.js');
-const NPM = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 
 type CliRun = { code: number; stdout: string; stderr: string };
 
@@ -71,7 +71,7 @@ function driftOf(
 
 describe('the built CLI on the opencode target', () => {
   beforeAll(async () => {
-    await execFileAsync(NPM, ['run', 'build'], { cwd: ROOT, timeout: 180_000 });
+    await execFileAsync(NPM, [...NPM_PREFIX, 'run', 'build'], { cwd: ROOT, timeout: 180_000 });
   }, 180_000);
 
   it('refuses a workspace resource in agent mode with a typed F001', async () => {
