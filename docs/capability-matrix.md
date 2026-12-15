@@ -11,7 +11,7 @@ proves a refusal. The harness remains the authority on runtime behaviour.
 `unknown` is never a tick. A cell marked `[?]` was not measured, and an id in the not-measured
 list below carries no capability claim at all.
 
-Generated from farna-bootstrapper 0.5.1 against renderer rulesync 43.20.1, matrix schema version 1.
+Generated from farna-bootstrapper 0.5.1 against renderer rulesync 49.0.0, matrix schema version 1.
 
 ## Emissions
 
@@ -131,8 +131,8 @@ that `report` does not print, and CI runs
 
 ## Not measured
 
-This list names the renderer's 78 target ids that have no measured row, out of the
-81 ids the pinned renderer accepts. It makes no capability claim: the
+This list names the renderer's 83 target ids that have no measured row, out of the
+86 ids the pinned renderer accepts. It makes no capability claim: the
 renderer accepting an id is not evidence that this build renders, verifies or describes
 anything for it. One harness can have several ids (for example `opencode` and `opencodev1`),
 so this is a count of ids, not a count of harnesses.
@@ -140,6 +140,7 @@ so this is a count of ids, not a count of harnesses.
 - `agentsmd`
 - `agentsskills`
 - `aiassistant`
+- `aiderdesk`
 - `amp`
 - `androidstudio`
 - `antigravity-cli`
@@ -157,10 +158,13 @@ so this is a count of ids, not a count of harnesses.
 - `codebuff`
 - `codewhale`
 - `codexcli`
+- `codexcli-plugin`
 - `commandcode`
+- `commandcode-plugin`
 - `continue`
 - `copilot`
 - `copilotcli`
+- `copilotcli-plugin`
 - `cortexcode`
 - `crush`
 - `cursor`
@@ -170,9 +174,10 @@ so this is a count of ids, not a count of harnesses.
 - `devin-plugin`
 - `dsh`
 - `factorydroid`
-- `firebender`
+- `fx`
 - `gajaecode`
 - `gitlabduo`
+- `gitlabduo-plugin`
 - `goose`
 - `grokbuild`
 - `hermesagent`

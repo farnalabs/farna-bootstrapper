@@ -8,6 +8,20 @@ release may contain a breaking change; every change of that kind is listed under
 
 ## [Unreleased]
 
+### Changed
+
+- **Renderer pin moved to `rulesync` 49.0.0** (from `43.20.1`). No emitted artefact changes: every
+  golden (the Claude Code agent, instructions, MCP and settings files, the V1 and V2 OpenCode agent
+  files, the V1 `opencode.jsonc` and hooks plugin, and the composed persona) is byte-identical, and
+  the committed dogfood output is unchanged. `.farna/lock.json` changes only in its recorded renderer
+  version and integrity; its schema stays version 2. `report` and `report --json` emit the same
+  shapes and cells, so the matrix and containment matchers are unchanged. The generated capability
+  page moves in its renderer-version line and its not-measured list, because the renderer now accepts
+  86 target ids (up from 81): it adds `aiderdesk`, `fx`, `codexcli-plugin`, `commandcode-plugin`,
+  `copilotcli-plugin` and `gitlabduo-plugin`, and drops `firebender`. The renderer also gains the
+  `models` and `workflows` features. None of the new targets or features is adopted; each needs
+  recorded demand first.
+
 ### Fixed
 
 - **Symlinked source, config and managed files are refused on Windows.** The shared reader relied

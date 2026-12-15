@@ -88,7 +88,7 @@ describe('Claude Code profile golden output', () => {
         'CLAUDE.md',
       ]);
 
-      // Measured at rulesync 43.14.0: the MCP document carries `mcpServers`
+      // Measured at rulesync 49.0.0: the MCP document carries `mcpServers`
       // and nothing else, and the settings document carries `$schema` beside
       // the `hooks` this tool owns. A renderer upgrade that adds a surface or a
       // key fails here before the design silently carries it.

@@ -34,9 +34,9 @@ import type {
  */
 export const RENDERER_PIN: RendererIdentity = {
   name: 'rulesync',
-  version: '43.20.1',
+  version: '49.0.0',
   integrity:
-    'sha512-HtQAl06SZJ9HUmlDfx6mR1K0444xxut77laUN8YD0BJMIkDI0CCzEV2fDQ/kkB68xnbOggSXDSBw05Pj4Oq2ow==',
+    'sha512-m+uYV20wpBv6huf84vIKqP/vTI2S69vTL8YTl1e/y8u9eylR2l3g0HMteTX0PJchPUlx7RHbwJqufXKYGD2lKA==',
 };
 
 /**
