@@ -6,10 +6,10 @@ import { DEFAULT_TARGET, LOCK_PATH, type SupportedTarget } from '../core/constan
 import { invalidConfig, rendererMismatch } from '../core/errors.js';
 import { compareCodepoints, sha256Hex } from '../core/json.js';
 import { assertGuidanceCeiling, assertGuidanceSafety, guidanceFiles } from '../guidance/emit.js';
-import type { LockSource } from '../lock/lockfile.js';
 import {
   buildLockfile,
   type LockfileRenderer,
+  type LockSource,
   type RenderedFile,
   serialiseLockfile,
 } from '../lock/lockfile.js';
@@ -204,7 +204,7 @@ export async function prepareTarget(
   // cannot run profile mode is refused by the resolver, never silently
   // downgraded to agent mode.
   const source = resolveSource(tree, scoped, selection);
-  if (expectedBundle !== undefined && target === expectedBundle.harness) {
+  if (expectedBundle?.harness === target) {
     assertBundleMatchesResolvedSource(expectedBundle, source);
   }
   const warnings = sortWarnings([...source.warnings, ...rendererWarnings(renderer, source.target)]);

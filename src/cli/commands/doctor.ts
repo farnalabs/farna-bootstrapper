@@ -284,7 +284,7 @@ function doctorTarget(
   // genuinely per target rather than reusing the run's first target.
   const scoped: Config = { ...config, targets: { [target]: config.targets[target] ?? {} } };
   const source = resolveSource(tree, scoped);
-  if (expectedBundle !== undefined && target === expectedBundle.harness) {
+  if (expectedBundle?.harness === target) {
     assertBundleMatchesResolvedSource(expectedBundle, source);
   }
 

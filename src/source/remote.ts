@@ -382,23 +382,15 @@ function assertUtf8Text(content: string): void {
     });
   }
   for (let index = 0; index < content.length; index += 1) {
-    const unit = content.charCodeAt(index);
-    if (unit >= 0xd800 && unit <= 0xdbff) {
-      const next = content.charCodeAt(index + 1);
-      if (!(next >= 0xdc00 && next <= 0xdfff)) {
-        throw sourceInvalidBundle('a bundle file contains an unpaired surrogate', {
-          subject: BUNDLE_FILE_SUBJECT,
-          action: 'bundle file contents must be valid UTF-8 text',
-        });
-      }
-      index += 1;
-      continue;
-    }
-    if (unit >= 0xdc00 && unit <= 0xdfff) {
+    const codePoint = content.codePointAt(index) ?? 0;
+    if (codePoint >= 0xd800 && codePoint <= 0xdfff) {
       throw sourceInvalidBundle('a bundle file contains an unpaired surrogate', {
         subject: BUNDLE_FILE_SUBJECT,
         action: 'bundle file contents must be valid UTF-8 text',
       });
+    }
+    if (codePoint > 0xffff) {
+      index += 1;
     }
   }
 }
@@ -418,6 +410,106 @@ function validateBundleIdentity(bundle: Bundle, token: string): void {
   assertNoToken(bundle.harness, token);
   assertNoToken(bundle.personaId, token);
   assertNoToken(bundle.modelId, token);
+}
+
+const SECRET_KEY_NAMES = [
+  'secretref',
+  'secretrefs',
+  'secret_ref',
+  'secret_refs',
+  'vaultkey',
+  'vaultkeys',
+  'vault_key',
+  'vault_keys',
+] as const;
+const LEADING_TOKEN_PUNCTUATION: ReadonlySet<string> = new Set(['`', '"', "'", '(', '[', '{']);
+const TRAILING_TOKEN_PUNCTUATION: ReadonlySet<string> = new Set([
+  '`',
+  '"',
+  "'",
+  ')',
+  ']',
+  '}',
+  '>',
+  '.',
+  ',',
+  ';',
+  ':',
+  '!',
+  '?',
+]);
+
+function isWhitespaceChar(char: string | undefined): boolean {
+  return (
+    char === ' ' ||
+    char === '\t' ||
+    char === '\n' ||
+    char === '\r' ||
+    char === '\f' ||
+    char === '\v'
+  );
+}
+
+function hasQuotedKeySyntax(lower: string, key: string): boolean {
+  const needle = `"${key}"`;
+  let index = lower.indexOf(needle);
+  while (index !== -1) {
+    let cursor = index + needle.length;
+    while (cursor < lower.length && isWhitespaceChar(lower[cursor])) {
+      cursor += 1;
+    }
+    if (lower[cursor] === ':') {
+      return true;
+    }
+    index = lower.indexOf(needle, index + 1);
+  }
+  return false;
+}
+
+function hasYamlKeySyntax(lower: string, key: string): boolean {
+  let lineStart = 0;
+  for (;;) {
+    let cursor = lineStart;
+    while (cursor < lower.length && (lower[cursor] === ' ' || lower[cursor] === '\t')) {
+      cursor += 1;
+    }
+    if (lower.startsWith(key, cursor)) {
+      let after = cursor + key.length;
+      while (after < lower.length && isWhitespaceChar(lower[after])) {
+        after += 1;
+      }
+      if (lower[after] === ':') {
+        return true;
+      }
+    }
+    const newline = lower.indexOf('\n', lineStart);
+    if (newline === -1) {
+      return false;
+    }
+    lineStart = newline + 1;
+  }
+}
+
+function containsSecretReference(content: string): boolean {
+  const lower = content.toLowerCase();
+  if (lower.includes('secretref://')) {
+    return true;
+  }
+  return SECRET_KEY_NAMES.some(
+    (key) => hasQuotedKeySyntax(lower, key) || hasYamlKeySyntax(lower, key),
+  );
+}
+
+function trimTokenPunctuation(raw: string): string {
+  let start = 0;
+  while (start < raw.length && LEADING_TOKEN_PUNCTUATION.has(raw[start] ?? '')) {
+    start += 1;
+  }
+  let end = raw.length;
+  while (end > start && TRAILING_TOKEN_PUNCTUATION.has(raw[end - 1] ?? '')) {
+    end -= 1;
+  }
+  return raw.slice(start, end);
 }
 
 function validateBundleFiles(files: readonly BundleFile[], token: string): void {
@@ -447,18 +539,14 @@ function validateBundleFiles(files: readonly BundleFile[], token: string): void 
     previous = file.path;
     seen.add(file.path.toLowerCase());
     assertUtf8Text(file.content);
-    if (
-      /secretref:\/\//i.test(file.content) ||
-      /"(?:secret_?refs?|vault_?keys?)"\s*:/i.test(file.content) ||
-      /^\s*(?:secret_?refs?|vault_?keys?)\s*:/im.test(file.content)
-    ) {
+    if (containsSecretReference(file.content)) {
       throw sourceInvalidBundle('a bundle file contains a secret reference or vault key name', {
         subject: BUNDLE_FILE_SUBJECT,
         action: 'a runner-facing bundle carries no secret references, vault keys or credentials',
       });
     }
     for (const raw of file.content.split(/\s+/)) {
-      const candidate = raw.replace(/^[`"'([{]+/, '').replace(/[`"'\])}>.,;:!?]+$/, '');
+      const candidate = trimTokenPunctuation(raw);
       if (candidate.length > 0 && looksSecretShaped(candidate)) {
         throw sourceInvalidBundle('a bundle file contains a credential-shaped literal', {
           subject: BUNDLE_FILE_SUBJECT,
@@ -566,10 +654,7 @@ export function verifyBundleResponse(
   options: { expectDigest: string; agentVersionId: string; token: string },
 ): { bundle: Bundle; digest: string } {
   if (bytes.byteLength > BUNDLE_MAX_BYTES) {
-    throw sourceTooLarge(`the bundle response exceeds ${BUNDLE_MAX_BYTES} bytes`, {
-      subject: AGENT_BUNDLE_SUBJECT,
-      action: 'keep the flattened bundle within the response size cap',
-    });
+    throw bundleTooLargeError();
   }
   const buffer = Buffer.from(bytes);
   const digest = sha256Hex(buffer);
@@ -609,29 +694,48 @@ function cancelBody(response: Response): void {
   }
 }
 
-async function readBoundedBody(
-  response: Response,
+function bundleTooLargeError(): FarnaError {
+  return sourceTooLarge(`the bundle response exceeds ${BUNDLE_MAX_BYTES} bytes`, {
+    subject: AGENT_BUNDLE_SUBJECT,
+    action: 'keep the flattened bundle within the response size cap',
+  });
+}
+
+function bundleTimeoutError(timeoutMs: number): FarnaError {
+  return sourceUnreachable(`the bundle fetch timed out after ${timeoutMs} ms`, {
+    subject: AGENT_BUNDLE_SUBJECT,
+    action: 'check control reachability and the timeout budget, then retry',
+  });
+}
+
+function bundleStreamError(controller: AbortController, timeoutMs: number): FarnaError {
+  if (controller.signal.aborted) {
+    return bundleTimeoutError(timeoutMs);
+  }
+  return sourceUnreachable('the bundle response stream could not be read', {
+    subject: AGENT_BUNDLE_SUBJECT,
+    action: 'check control reachability and TLS configuration, then retry',
+  });
+}
+
+function assertDeclaredSize(response: Response): void {
+  const lengthHeader = response.headers.get('content-length');
+  if (lengthHeader === null) {
+    return;
+  }
+  const declared = Number(lengthHeader);
+  if (!Number.isFinite(declared) || declared <= BUNDLE_MAX_BYTES) {
+    return;
+  }
+  cancelBody(response);
+  throw bundleTooLargeError();
+}
+
+async function collectBody(
+  body: ReadableStream<Uint8Array>,
   controller: AbortController,
   timeoutMs: number,
 ): Promise<Buffer> {
-  const lengthHeader = response.headers.get('content-length');
-  if (lengthHeader !== null) {
-    const declared = Number(lengthHeader);
-    if (Number.isFinite(declared) && declared > BUNDLE_MAX_BYTES) {
-      cancelBody(response);
-      throw sourceTooLarge(`the bundle response exceeds ${BUNDLE_MAX_BYTES} bytes`, {
-        subject: AGENT_BUNDLE_SUBJECT,
-        action: 'keep the flattened bundle within the response size cap',
-      });
-    }
-  }
-  const body = response.body;
-  if (body === null) {
-    throw sourceInvalidBundle('the bundle response has no body', {
-      subject: AGENT_BUNDLE_SUBJECT,
-      action: 'the endpoint must return the canonical bundle bytes',
-    });
-  }
   const reader = body.getReader();
   const chunks: Buffer[] = [];
   let total = 0;
@@ -639,36 +743,40 @@ async function readBoundedBody(
     for (;;) {
       const { done, value } = await reader.read();
       if (done) {
-        break;
+        return Buffer.concat(chunks, total);
       }
-      if (value !== undefined) {
-        total += value.byteLength;
-        if (total > BUNDLE_MAX_BYTES) {
-          await reader.cancel().catch(() => undefined);
-          throw sourceTooLarge(`the bundle response exceeds ${BUNDLE_MAX_BYTES} bytes`, {
-            subject: AGENT_BUNDLE_SUBJECT,
-            action: 'keep the flattened bundle within the response size cap',
-          });
-        }
-        chunks.push(Buffer.from(value));
+      if (value === undefined) {
+        continue;
       }
+      total += value.byteLength;
+      if (total > BUNDLE_MAX_BYTES) {
+        await reader.cancel().catch(() => undefined);
+        throw bundleTooLargeError();
+      }
+      chunks.push(Buffer.from(value));
     }
   } catch (error) {
     if (error instanceof FarnaError) {
       throw error;
     }
-    if (controller.signal.aborted) {
-      throw sourceUnreachable(`the bundle fetch timed out after ${timeoutMs} ms`, {
-        subject: AGENT_BUNDLE_SUBJECT,
-        action: 'check control reachability and the timeout budget, then retry',
-      });
-    }
-    throw sourceUnreachable('the bundle response stream could not be read', {
+    throw bundleStreamError(controller, timeoutMs);
+  }
+}
+
+async function readBoundedBody(
+  response: Response,
+  controller: AbortController,
+  timeoutMs: number,
+): Promise<Buffer> {
+  assertDeclaredSize(response);
+  const body = response.body;
+  if (body === null) {
+    throw sourceInvalidBundle('the bundle response has no body', {
       subject: AGENT_BUNDLE_SUBJECT,
-      action: 'check control reachability and TLS configuration, then retry',
+      action: 'the endpoint must return the canonical bundle bytes',
     });
   }
-  return Buffer.concat(chunks, total);
+  return await collectBody(body, controller, timeoutMs);
 }
 
 /** Perform the one bounded fetch and validate the response against the pinned contract. */
@@ -699,10 +807,7 @@ export async function fetchRemoteBundle(
       });
     } catch {
       if (controller.signal.aborted) {
-        throw sourceUnreachable(`the bundle fetch timed out after ${timeoutMs} ms`, {
-          subject: AGENT_BUNDLE_SUBJECT,
-          action: 'check control reachability and the timeout budget, then retry',
-        });
+        throw bundleTimeoutError(timeoutMs);
       }
       throw sourceUnreachable('the control endpoint could not be reached', {
         subject: AGENT_BUNDLE_SUBJECT,
