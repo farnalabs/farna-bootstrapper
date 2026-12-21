@@ -146,7 +146,8 @@ file; a change that silently invents product behaviour will be declined.
   never reach the published package. `scripts/assert-pack.mjs` fails the build if one does.
 - **No new subcommand without a design change.** The CLI surface is `init`, `doctor`, `report`,
   `generate` and `check`. `run`, `use`, `list`, `fetch` and the like are deliberately absent (see
-  the design reference's [Out of scope](docs/design.md#out-of-scope)).
+  the design reference's [Out of scope](docs/design.md#out-of-scope)). Remote source is an explicit
+  option on `doctor`, `generate` and `check`, not a sixth command.
 - **At most one target per output-path family.** A run renders every configured target, so
   `claudecode` together with one OpenCode target renders both in one invocation; two targets that
   would own one location are refused (`F005_CONFLICT`, exit 2). A change that adds a new family, or
@@ -249,10 +250,14 @@ deliberately and record why in the changelog; never re-tag a published version.
 ## No telemetry, no phone-home, no secrets
 
 - **No telemetry and no phone-home.** Do not add an analytics package, an endpoint constant, a
-  background request, a crash reporter or a "usage ping". The product is self-contained: no
-  Farnalabs-operated service, and no Farna Control dependency at build time or run time.
-- **No network client in `src/`.** Generation and checking are offline. A dependency that phones
-  home is a release blocker, not a preference.
+  background request, a crash reporter or a "usage ping". There is no Farnalabs-operated service
+  and no Farna Control SDK or runtime dependency. Local `.farna/` source is the zero-network
+  default; remote source is explicit only through `--source farna-control`.
+- **One explicit network client.** The only network client in `src/` is the remote-source bundle
+  fetch in `src/source/remote.ts`, reached only by `--source farna-control`. It performs one bounded
+  fetch to the operator-configured control origin before the existing offline compiler runs;
+  `init`, `report` and local `doctor`/`generate`/`check` never fetch. A dependency that phones home
+  or fetches implicitly is a release blocker, not a preference.
 - **No secrets in the repository.** Never commit a token, key, credential or customer value, and do
   not paste one into an issue or a pull request. Source files declare credentials as environment
   references (`{ "fromEnv": "NAME" }`), never literals; a literal is refused (`F002`) and never
