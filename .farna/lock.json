@@ -9,7 +9,10 @@
     "name": "rulesync",
     "version": "43.20.1"
   },
-  "schemaVersion": 2,
+  "schemaVersion": 3,
+  "source": {
+    "kind": "local"
+  },
   "targets": {
     "claudecode": {
       "activePersona": null,

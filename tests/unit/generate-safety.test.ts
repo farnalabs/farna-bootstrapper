@@ -484,7 +484,7 @@ describe('legacy lockfiles', () => {
       });
 
       const rewritten = parseLock(await readFile(lockPath, 'utf8'));
-      expect(rewritten.schemaVersion).toBe(2);
+      expect(rewritten.schemaVersion).toBe(3);
       expect(targetOf(rewritten).mode).toBe('profile');
       expect(targetOf(rewritten).activePersona).toBe('reviewer');
       expect(targetOf(rewritten).notLive).toEqual(['builder']);

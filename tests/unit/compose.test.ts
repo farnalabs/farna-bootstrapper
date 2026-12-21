@@ -103,7 +103,7 @@ describe('persona composition', () => {
           }
         >;
       };
-      expect(lock.schemaVersion).toBe(2);
+      expect(lock.schemaVersion).toBe(3);
       const personas = lock.targets['claudecode']?.personas ?? [];
       const python = personas.find((persona) => persona.id === 'builder-python');
       expect(python?.extends).toBe('builder');

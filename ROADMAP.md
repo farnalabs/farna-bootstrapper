@@ -83,7 +83,12 @@ What the published 0.5.1 release does. All of it is covered by the test suite an
 
 The ordered near-term work. Each item is a concrete outcome, not a theme.
 
-1. **Exercise the tracking issue's full lifecycle.** The renderer-pin workflow has run only on the
+1. **Remote source mode (in main, unreleased).** `doctor`, `generate` and `check` accept an explicit
+   `--source farna-control` fetch of a pinned, digest-verified canonical agent bundle from the
+   operator's own Farna Control instance. Local `.farna/` source remains the zero-network default;
+   remote failure never falls back to local source, and the lockfile records the source kind,
+   exact version/digest and remote network-use warning. `init` and `report` never fetch.
+2. **Exercise the tracking issue's full lifecycle.** The renderer-pin workflow has run only on the
    path where the pin matches the published version. When the next renderer version is published,
    confirm that it opens one issue, comments weekly while the pin stays behind, and closes that
    issue when the pin catches up.
@@ -113,10 +118,12 @@ These are absent by design, restated here so a reader does not have to ask:
 
 - An agent runtime, launcher or framework. The tool writes configuration and never runs an agent,
   proxies a model, or manages a session.
-- A model gateway or a hosted service. There is no server and no account.
+- A Farna-operated model gateway or hosted service. This package hosts no server and has no
+  account.
 - Telemetry or phone-home. There is no analytics package, usage ping or crash reporter.
-- A dependency on a hosted control plane. Generation and checking make no network request of their
-  own.
+- An implicit or Farna-operated control-plane dependency. Local `.farna/` source generation and
+  checking make no network request; explicit `--source farna-control` makes one bounded fetch to
+  the operator's own Farna Control instance.
 - A prebuilt Windows binary in this line. The tool is distributed as a Node package rather than a
   native executable, and CI runs on Linux and macOS, not Windows.
 - A GUI. The interface is the CLI.

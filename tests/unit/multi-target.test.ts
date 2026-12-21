@@ -74,7 +74,7 @@ describe('two configured targets in one run', () => {
       expect(first.targets.map((target) => target.target)).toEqual(['claudecode', 'opencode']);
 
       const lock = await lockOf(repo.root);
-      expect(lock.schemaVersion).toBe(2);
+      expect(lock.schemaVersion).toBe(3);
       expect(Object.keys(lock.targets)).toEqual(['claudecode', 'opencode']);
       const recorded = Object.values(lock.targets).flatMap((entry) =>
         entry.files.map((file) => file.path),

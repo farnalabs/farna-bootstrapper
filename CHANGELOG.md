@@ -8,6 +8,42 @@ release may contain a breaking change; every change of that kind is listed under
 
 ## [Unreleased]
 
+### Added
+
+- **Explicit remote source mode.** `doctor`, `generate` and `check` accept
+  `--source farna-control --agent-version-id <id> --expect-digest <sha256>` with the control base
+  URL from `--control-url` or `FARNA_CONTROL_URL` and the bearer token only from
+  `FARNA_CONTROL_AGENT_BUNDLE_TOKEN`. One bounded fetch (2 MiB, 512 files, 15 s timeout) of the
+  canonical digest-verified bundle runs before the existing offline deterministic compiler; local
+  `.farna/` source remains the zero-network default, `init` and `report` never fetch, and remote
+  failure never falls back to local source. HTTPS is the default with `NODE_EXTRA_CA_CERTS` trust;
+  plain HTTP requires `--allow-insecure-http` and a loopback/private host.
+- **Canonical bundle response contract.** Strict schemaVersion 1 canonical JSON bytes
+  (`agentId`, `agentVersionId`, `harness`, `personaId`, `modelId`, sorted relative `.farna` source
+  files), strict UTF-8 text, duplicate-key/canonical-byte rejection, path/symlink/executable/schema
+  validation, no secret references or credentials. Raw response bytes are SHA-256 hashed against
+  `--expect-digest` before parsing or writing.
+- **New remote source diagnostics and exit code 6.** `F013_SOURCE_CONFIG`,
+  `F014_SOURCE_AUTH_FAILED`, `F015_SOURCE_UNREACHABLE`, `F016_SOURCE_DIGEST_MISMATCH`,
+  `F017_SOURCE_INVALID_BUNDLE`, `F018_SOURCE_TOO_LARGE`, `F019_SOURCE_PATH_UNSAFE` and
+  `F020_SOURCE_UNSUPPORTED_SCHEMA` are documented in the README and design reference.
+- **Shared golden bundle fixture and loopback tests.** The canonical golden bytes are pinned under
+  `tests/fixtures/remote-bundle/`, with unit, loopback HTTP integration and built-CLI tests covering
+  success, digest mismatch, auth/URL/TLS/HTTP config, invalid/oversize/path/schema bundles, token
+  non-disclosure and local zero-network behaviour.
+
+### Changed
+
+- **Lockfile schema version 3.** `.farna/lock.json` records the `source` record (`kind: "local"` or
+  `kind: "farna-control"` with `agentId`, `agentVersionId`, `bundleDigest` and `networkAccess: true`
+  as the remote-source network warning) alongside the bootstrapper (`product`) and renderer pins.
+  It records no URL, host, token or fetch time. Version 1 and 2 lockfiles remain readable and are
+  normalised as local source; `check` reports them pending until the next `generate` writes
+  version 3. The committed self-dogfood lockfile is regenerated.
+- **Documentation claims.** README, design reference, roadmap and security policy now state that
+  local source generation/checking is zero-network and that explicit remote source performs one
+  bounded fetch; no hosted service or telemetry is claimed.
+
 ### Fixed
 
 - **Symlinked source, config and managed files are refused on Windows.** The shared reader relied

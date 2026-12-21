@@ -209,3 +209,48 @@ export function parseJsonc<T = unknown>(text: string, options: JsoncParseOptions
     throw error;
   }
 }
+
+export type StrictJsonResult = { ok: true; value: unknown } | { ok: false; message: string };
+
+/**
+ * Parse strict JSON (no comments, no trailing commas, no BOM) and reject
+ * duplicate keys and `__proto__` at every depth. Used by the remote bundle
+ * contract, where the response is machine-produced and a malformed document is
+ * a typed source refusal rather than a hand-edited source diagnostic.
+ */
+export function parseStrictJson(text: string): StrictJsonResult {
+  if (hasBom(text)) {
+    return { ok: false, message: 'JSON starts with a UTF-8 BOM' };
+  }
+  try {
+    const errors: ParseError[] = [];
+    const tree = parseTree(text, errors, {
+      allowTrailingComma: false,
+      disallowComments: true,
+    });
+    if (errors.length > 0 || tree === undefined) {
+      const first = errors[0];
+      return {
+        ok: false,
+        message:
+          first === undefined
+            ? 'JSON did not parse'
+            : `JSON parse error ${printParseErrorCode(first.error)} at offset ${first.offset}`,
+      };
+    }
+    const forbidden = findForbiddenKey(tree, '');
+    if (forbidden !== undefined) {
+      return { ok: false, message: `forbidden key "${forbidden}"` };
+    }
+    const duplicate = findDuplicateKey(tree, '');
+    if (duplicate !== undefined) {
+      return { ok: false, message: `duplicate key "${duplicate}"` };
+    }
+    return { ok: true, value: getNodeValue(tree) };
+  } catch (error) {
+    if (error instanceof RangeError) {
+      return { ok: false, message: 'JSON is nested too deeply to parse' };
+    }
+    throw error;
+  }
+}

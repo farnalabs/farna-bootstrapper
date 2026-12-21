@@ -93,6 +93,29 @@ describe('constants and package metadata', () => {
     }
   });
 
+  it('names every remote source error code in the README and design reference', async () => {
+    const readme = await readFile(new URL('../../README.md', import.meta.url), 'utf8');
+    const design = await readFile(new URL('../../docs/design.md', import.meta.url), 'utf8');
+    const roadmap = await readFile(new URL('../../ROADMAP.md', import.meta.url), 'utf8');
+    const security = await readFile(new URL('../../SECURITY.md', import.meta.url), 'utf8');
+    for (const content of [readme, design, roadmap, security]) {
+      expect(content).toContain('farna-control');
+    }
+    for (const code of [
+      'F013_SOURCE_CONFIG',
+      'F014_SOURCE_AUTH_FAILED',
+      'F015_SOURCE_UNREACHABLE',
+      'F016_SOURCE_DIGEST_MISMATCH',
+      'F017_SOURCE_INVALID_BUNDLE',
+      'F018_SOURCE_TOO_LARGE',
+      'F019_SOURCE_PATH_UNSAFE',
+      'F020_SOURCE_UNSUPPORTED_SCHEMA',
+    ]) {
+      expect(readme, `README does not document ${code}`).toContain(code);
+      expect(design, `design reference does not document ${code}`).toContain(code);
+    }
+  });
+
   it('keeps the committed test-file manifest equal to the files on disk', async () => {
     // This is the test that fails when the disk set changes without the
     // manifest: a new suite must be added deliberately, and a deleted one

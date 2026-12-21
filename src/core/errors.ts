@@ -116,3 +116,46 @@ export function permissionUnmapped(message: string, options: FarnaErrorOptions =
 export function writeFailed(message: string, options: FarnaErrorOptions = {}): FarnaError {
   return new FarnaError('F012_WRITE_FAILED', message, options);
 }
+
+/** Remote source configuration (mode flags, URL policy, HTTPS/HTTP choice). */
+export function sourceConfig(message: string, options: FarnaErrorOptions = {}): FarnaError {
+  return new FarnaError('F013_SOURCE_CONFIG', message, options);
+}
+
+/** No bundle token, or the control endpoint refused it. */
+export function sourceAuthFailed(message: string, options: FarnaErrorOptions = {}): FarnaError {
+  return new FarnaError('F014_SOURCE_AUTH_FAILED', message, options);
+}
+
+/** Network, TLS, timeout or unexpected HTTP failure from the control endpoint. */
+export function sourceUnreachable(message: string, options: FarnaErrorOptions = {}): FarnaError {
+  return new FarnaError('F015_SOURCE_UNREACHABLE', message, options);
+}
+
+/** Raw response bytes did not hash to the pinned --expect-digest. */
+export function sourceDigestMismatch(message: string, options: FarnaErrorOptions = {}): FarnaError {
+  return new FarnaError('F016_SOURCE_DIGEST_MISMATCH', message, options);
+}
+
+/** The bundle JSON or its canonical schema is invalid. */
+export function sourceInvalidBundle(message: string, options: FarnaErrorOptions = {}): FarnaError {
+  return new FarnaError('F017_SOURCE_INVALID_BUNDLE', message, options);
+}
+
+/** The bundle exceeded the byte or file-count cap. */
+export function sourceTooLarge(message: string, options: FarnaErrorOptions = {}): FarnaError {
+  return new FarnaError('F018_SOURCE_TOO_LARGE', message, options);
+}
+
+/** A bundle path is unsafe (absolute, escaping, malformed or reserved). */
+export function sourcePathUnsafe(message: string, options: FarnaErrorOptions = {}): FarnaError {
+  return new FarnaError('F019_SOURCE_PATH_UNSAFE', message, options);
+}
+
+/** The bundle names a schema version this build does not implement. */
+export function sourceUnsupportedSchema(
+  message: string,
+  options: FarnaErrorOptions = {},
+): FarnaError {
+  return new FarnaError('F020_SOURCE_UNSUPPORTED_SCHEMA', message, options);
+}

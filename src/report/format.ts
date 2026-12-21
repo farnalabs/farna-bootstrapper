@@ -4,6 +4,7 @@ import type { GenerateResult } from '../cli/commands/generate.js';
 import type { InitResult } from '../cli/commands/init.js';
 import type { RenderMode } from '../core/constants.js';
 import { escapeControlCharacters } from '../core/text.js';
+import type { LockSource } from '../lock/lockfile.js';
 import type { Warning } from './warnings.js';
 
 /**
@@ -30,6 +31,15 @@ function notLiveLine(mode: RenderMode, notLive: readonly string[]): string | und
     return undefined;
   }
   return `  not live ${notLive.map(escapeControlCharacters).join(', ')}`;
+}
+
+function sourceNoticeLines(source: LockSource): string[] {
+  if (source.kind !== 'farna-control') {
+    return [];
+  }
+  return [
+    `  remote    farna-control agent version ${escapeControlCharacters(source.agentVersionId)} bundle ${source.bundleDigest}; remote source used the network`,
+  ];
 }
 
 function warningLines(warnings: readonly Warning[]): string[] {
@@ -113,7 +123,7 @@ function summariseTarget(
 }
 
 export function formatGenerate(result: GenerateResult): string {
-  const lines = ['farna-bootstrapper generate'];
+  const lines = ['farna-bootstrapper generate', ...sourceNoticeLines(result.source)];
   const refused = result.strict.failed;
   for (const target of result.targets) {
     const summary = summariseTarget(target, result.dryRun, refused);
@@ -202,7 +212,7 @@ function checkVerdict(result: CheckResult): string {
 }
 
 export function formatCheck(result: CheckResult): string {
-  const lines = ['farna-bootstrapper check'];
+  const lines = ['farna-bootstrapper check', ...sourceNoticeLines(result.source)];
   for (const target of result.targets) {
     lines.push(...checkTargetLines(target));
   }
@@ -219,6 +229,7 @@ function doctorHeaderLines(result: DoctorResult): string[] {
   const lines = [
     'farna-bootstrapper doctor',
     `  source    ${escapeControlCharacters(result.configPath)}`,
+    ...sourceNoticeLines(result.source),
   ];
   for (const target of result.targets) {
     lines.push(

@@ -72,6 +72,79 @@ deduplicates and different content conflicts. `patterns` (`allow`/`ask`/`deny`) 
 `env`/`headers` are references only (`{ "fromEnv": "NAME" }`); a literal credential is refused and never
 echoed.
 
+## Remote source mode
+
+The compiler has two declared source modes. There is no implicit network access and no silent
+switch between them:
+
+| Source | Behaviour |
+|---|---|
+| `local` (default) | Reads `.farna/` from the working directory. Makes no network request. |
+| `farna-control` | Explicit `--source farna-control` on `doctor`, `generate` or `check`: performs one bounded fetch of a pinned bundle from the operator's Farna Control instance, then runs the same offline compiler. |
+
+`init` and `report` accept no source options and never fetch. Remote source requires an exact
+`--agent-version-id` and `--expect-digest`; no `latest` version is resolved. The bundle request is
+`GET <control-url>/api/v1/agent-versions/<agentVersionId>/bundle`. The base URL comes from
+`--control-url` or `FARNA_CONTROL_URL`; the bearer token comes only from the
+`FARNA_CONTROL_AGENT_BUNDLE_TOKEN` process environment variable. A token is never accepted on
+argv, read from a file, or written to logs, errors, generated config or the lockfile.
+
+The control URL is pinned to its origin: credentials, query strings and fragments are refused,
+redirects and cross-origin responses are rejected, and there is no proxy override. HTTPS with
+Node's trust store is required by default; a private CA is trusted through `NODE_EXTRA_CA_CERTS`.
+Plain HTTP is refused unless `--allow-insecure-http` is passed and the host is loopback or a
+private address (`localhost`, `127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`,
+`169.254.0.0/16`, `::1`, `fc00::/7`, `fe80::/10`).
+
+### Bundle response contract
+
+The response body is the canonical bundle bytes, shared with Farna Control:
+
+- **Canonical JSON.** UTF-8 without BOM; object keys sorted by codepoint at every depth; no
+  insignificant whitespace; no trailing newline; array order preserved (files sorted by path);
+  duplicate keys, comments, trailing commas and `__proto__` are refused. The canonical serialisation
+  is compact `JSON.stringify` with recursively sorted keys, pinned by
+  `tests/fixtures/remote-bundle/demo.bundle.json`.
+- **Schema version 1.** Strict top-level keys: `schemaVersion` (`1`), `agentId`,
+  `agentVersionId`, `harness` (one supported target), `personaId`, `modelId`, and `files`. Unknown or
+  missing keys, an unknown schema version and a bundle whose `agentVersionId` differs from the
+  requested version are refused.
+- **Files.** Each entry is strictly `{ path, content }`: `path` is a normalised, relative POSIX
+  path inside the `.farna` source root (`config.jsonc`, `personas/<id>.yaml`, or
+  `resources/<kind>/...`); no absolute paths, drive letters, backslashes, `.`/`..`, empty segments,
+  hidden segments, duplicates or unsorted paths. `content` is strict UTF-8 text without NUL bytes
+  or unpaired surrogates. Structured fields for symlinks, hardlinks, modes or executable bits are
+  refused, and materialised files are written `0644` with no execute bits.
+- **No secrets.** The bundle carries no secret references, vault key names, secret values or
+  credentials. `secretref://` and the provided bearer token are refused in file content, and MCP
+  credentials use environment-variable names only; literal credentials are rejected by the source
+  loader before any render or write.
+- **Bounds.** At most 2 MiB of response bytes, at most 512 files, and a 15-second fetch timeout.
+  An over-size body or file count fails `F018_SOURCE_TOO_LARGE`; an unreachable or timed-out fetch
+  fails `F015_SOURCE_UNREACHABLE`.
+
+The raw response bytes are SHA-256 hashed **before** UTF-8 decoding, JSON parsing, materialisation,
+rendering or any output write. The digest must equal `--expect-digest`; a mismatch fails
+`F016_SOURCE_DIGEST_MISMATCH` before anything is parsed or written. A validated bundle is
+materialised into a disposable `.farna` source directory; the compiler then resolves, renders and
+verifies it through the existing deterministic pipeline. Remote failure never falls back to a local
+`.farna/` source or a cache. There is no cache in this slice.
+
+### Remote source errors
+
+All remote source failures are typed and exit `6`:
+
+| Code | Meaning |
+|---|---|
+| `F013_SOURCE_CONFIG` | Invalid source mode/options, missing or invalid control URL, credentials/query/fragment in URL, or disallowed plain HTTP configuration. |
+| `F014_SOURCE_AUTH_FAILED` | Missing/invalid bundle token environment variable, or the endpoint refused the token (HTTP 401/403). |
+| `F015_SOURCE_UNREACHABLE` | DNS/connection/TLS failure, fetch timeout, stream failure, or non-200 endpoint status other than auth refusal. |
+| `F016_SOURCE_DIGEST_MISMATCH` | Raw response bytes did not hash to `--expect-digest`; stopped before parse or write. |
+| `F017_SOURCE_INVALID_BUNDLE` | Invalid UTF-8/JSON/canonical bytes, duplicate keys, schema violation, extra field, redirect/cross-origin response, wrong content type, unsafe content, secret reference or mismatched agent version. |
+| `F018_SOURCE_TOO_LARGE` | Response body or file count exceeded the bounded cap. |
+| `F019_SOURCE_PATH_UNSAFE` | Bundle file path is absolute, escaping, malformed, hidden or outside the supported `.farna` source layout. |
+| `F020_SOURCE_UNSUPPORTED_SCHEMA` | Bundle `schemaVersion` is not supported by this build. |
+
 ## Targets and modes
 
 | Target id | Harness | Version | Package |
@@ -245,18 +318,30 @@ an unrecorded file is the user's. With no lockfile and any planned output existi
 `check` refuse rather than guess; `generate --adopt` takes ownership of every existing planned output,
 merging structured files and appending or replacing a region, then records it. `check` never adopts.
 
-`.farna/lock.json` is a version 2 document recording `schemaVersion`, `product`, the `renderer`
-identity, `configDigest` and every source-derived warning, with a `targets` map keying each target's
-`mode`, `activePersona`, `notLive` set, live composition and digests, and every managed file with its
-ownership shape. It holds source-derived state only — no timestamp, hostname, path, user or pid — so
-identical sources produce byte-identical lockfiles; a runtime verification such as `W114` is printed
-but not recorded, and the lockfile does not list itself.
+`.farna/lock.json` is a version 3 document recording `schemaVersion`, `product` (the bootstrapper
+name and version pin), the `renderer` identity and its integrity pin, `source`, `configDigest` and
+every source-derived warning, with a `targets` map keying each target's `mode`, `activePersona`,
+`notLive` set, live composition and digests, and every managed file with its ownership shape. The
+`source` record is `{ "kind": "local" }` or, for remote source,
+`{ "kind": "farna-control", "agentId", "agentVersionId", "bundleDigest", "networkAccess": true }`;
+`networkAccess: true` is the durable warning that remote source used the network. A version 1 or 2
+lockfile remains readable and is normalised in memory to version 3 as local source; `check` reports
+a legacy document pending until the next `generate` writes version 3 (and reports a legacy lockfile
+as drift when checking remote source). Writing always produces version 3. It holds no timestamp,
+hostname, URL, host, token, credential, user, pid or absolute path, so identical sources or bundle
+bytes produce byte-identical lockfiles; a runtime verification such as `W114` is printed but not
+recorded, and the lockfile does not list itself.
 
 ## Determinism and the renderer pin
 
 ### Determinism
 
 The generated bytes are the product, so they must not depend on where or when the command ran.
+Local source rendering is zero-network. Explicit remote source fetches the pinned bundle bytes
+once, verifies their digest, and then compiles them through this same deterministic pipeline, so the
+same bundle bytes produce the same generated files and lockfile bytes on every machine. The remote
+`source` record carries only ids, the bundle digest and the network-use flag — never a fetch time,
+URL, host or token.
 
 - Personas and resources sort by kind and codepoint id before hashing or writing; permission records
   keep source order because OpenCode is last-match-wins.
@@ -321,6 +406,13 @@ The deliberate limits of the current controls, stated rather than implied away.
 - **The harness must honour the router.** The compiler cannot force a harness to read a scoped file.
 - **Incidental internals.** Staging leftovers, emptied skill dirs, `0644`/`0755` modes, UTF-8 skill
   files and Windows-only test skips.
+- **Remote source is a client contract only.** This package fetches and verifies the bundle; the
+  Farna Control endpoint, per-run bundle grant and server-side refusal of other credentials are
+  server work outside this MIT package.
+- **No remote bundle cache.** Each remote `doctor`, `generate` or `check` performs one bounded
+  fetch; a cache is deliberately later work without changing semantics.
+- **TLS trust is Node's.** Private CAs are configured through `NODE_EXTRA_CA_CERTS`; the package
+  does not add a custom trust store or bypass certificate verification.
 
 ## Out of scope
 
@@ -333,4 +425,6 @@ Deliberately not shipped in this release:
   unmeasured renderer ids without a capability claim);
 - model resources, task tags, persona knowledge or retrieval;
 - `patch` and `replaceWith` on a resource reference, `--accept-config` gating, and
-  `.farna/local.jsonc`.
+  `.farna/local.jsonc`;
+- a remote bundle cache or any implicit/scheduled fetch, and the Farna Control server endpoint
+  implementation (this package is the bootstrapper client and contract).

@@ -9,6 +9,7 @@ import { assertGuidanceCeiling, assertGuidanceSafety, guidanceFiles } from '../g
 import {
   buildLockfile,
   type LockfileRenderer,
+  type LockSource,
   type RenderedFile,
   serialiseLockfile,
 } from '../lock/lockfile.js';
@@ -16,6 +17,11 @@ import { materialiseSourceTree, renderFeatures } from '../materialise/source-tre
 import { sortWarnings, type Warning, warning } from '../report/warnings.js';
 import { sourceConfigDigest } from '../source/digest.js';
 import { loadSource, type SourceTree } from '../source/load.js';
+import {
+  assertBundleHarnessConfigured,
+  assertBundleMatchesResolvedSource,
+  type BundleIdentity,
+} from '../source/remote.js';
 import { verifyRender } from '../verify/containment.js';
 import { integrityRecordOf } from './identity.js';
 import type { RendererIdentity, RenderTarget } from './port.js';
@@ -52,6 +58,8 @@ export type PreparedRender = {
   warnings: Warning[];
   /** Digest of the resolved config plus every persona and resource file. */
   configDigest: string;
+  /** The source record the lockfile carries. */
+  source: LockSource;
 };
 
 /**
@@ -186,6 +194,7 @@ export async function prepareTarget(
   tree: SourceTree,
   target: SupportedTarget,
   selection: SourceSelection = {},
+  expectedBundle?: BundleIdentity,
 ): Promise<PreparedTarget> {
   const scoped: Config = {
     ...config,
@@ -195,6 +204,9 @@ export async function prepareTarget(
   // cannot run profile mode is refused by the resolver, never silently
   // downgraded to agent mode.
   const source = resolveSource(tree, scoped, selection);
+  if (expectedBundle?.harness === target) {
+    assertBundleMatchesResolvedSource(expectedBundle, source);
+  }
   const warnings = sortWarnings([...source.warnings, ...rendererWarnings(renderer, source.target)]);
 
   return withStage(async (stage) => {
@@ -246,20 +258,37 @@ export async function prepareTarget(
  * Only then is the run-level lockfile assembled and appended, so a failure in
  * any target leaves the tree untouched.
  */
+export type PrepareRenderOptions = SourceSelection & {
+  /** The .farna source root; defaults to the output/repository root. */
+  sourceRoot?: string | undefined;
+  /** The fetched bundle identity a remote run must agree with. */
+  expectedBundle?: BundleIdentity | undefined;
+  /** The source record recorded in the lockfile. */
+  source?: LockSource | undefined;
+};
+
 export async function prepareRender(
   repoRoot: string,
   renderer: RenderTarget,
-  selection: SourceSelection = {},
+  options: PrepareRenderOptions = {},
 ): Promise<PreparedRender> {
-  const config = await loadConfig(repoRoot);
-  const tree = await loadSource(repoRoot);
+  const sourceRoot = options.sourceRoot ?? repoRoot;
+  const selection: SourceSelection =
+    options.persona === undefined ? {} : { persona: options.persona };
+  const config = await loadConfig(sourceRoot);
+  const tree = await loadSource(sourceRoot);
+  if (options.expectedBundle !== undefined) {
+    assertBundleHarnessConfigured(options.expectedBundle, configuredTargets(config));
+  }
   // Every source file, including a persona that is not live: an edit to a
   // declaration no mode renders still has to be visible to `check`.
-  const configDigest = await sourceConfigDigest(repoRoot, config);
+  const configDigest = await sourceConfigDigest(sourceRoot, config);
 
   const targets: PreparedTarget[] = [];
   for (const target of configuredTargets(config)) {
-    targets.push(await prepareTarget(renderer, config, tree, target, selection)); // NOSONAR typescript:S9382 — targets cannot render in parallel: the renderer holds a process-wide cwd lock, so concurrency would give no speedup and would start later targets after an earlier one failed instead of stopping at the first
+    targets.push(
+      await prepareTarget(renderer, config, tree, target, selection, options.expectedBundle),
+    ); // NOSONAR typescript:S9382 — targets cannot render in parallel: the renderer holds a process-wide cwd lock, so concurrency would give no speedup and would start later targets after an earlier one failed instead of stopping at the first
   }
   // Guidance is one workspace profile: the root instruction file has one owner.
   // Two configured targets would each resolve their own live persona and race
@@ -283,7 +312,7 @@ export async function prepareRender(
     lockfileRenderer(renderer),
     targets.map((target) => ({ source: target.source, files: target.files })),
     sortWarnings(targets.flatMap((target) => target.source.warnings)),
-    { configDigest },
+    { configDigest, source: options.source ?? { kind: 'local' } },
   );
   const files: RenderedFile[] = targets.flatMap((target) => target.files);
   files.push({ path: LOCK_PATH, bytes: serialiseLockfile(lock) });
@@ -294,5 +323,6 @@ export async function prepareRender(
     files,
     warnings: sortWarnings(targets.flatMap((target) => target.warnings)),
     configDigest,
+    source: options.source ?? { kind: 'local' },
   };
 }

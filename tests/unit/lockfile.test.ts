@@ -28,7 +28,7 @@ async function generatedRepo(): Promise<TempRepo> {
 const LOCK = '.farna/lock.json';
 
 describe('lockfile reading', () => {
-  it('validates the whole document and returns the version 2 shape', async () => {
+  it('validates the whole document and returns the current shape', async () => {
     const repo = await generatedRepo();
     try {
       const lock = await readLockfile(repo.root);
@@ -96,7 +96,7 @@ describe('lockfile reading', () => {
     }
   });
 
-  it('normalises a version 1 document into one version 2 target entry', async () => {
+  it('normalises a version 1 document into one current target entry', async () => {
     const repo = await generatedRepo();
     try {
       const path = join(repo.root, LOCK);
@@ -326,6 +326,68 @@ describe('lockfile reading', () => {
     expect(build()).toBe(build());
   });
 
+  it('normalises a version 2 lockfile as local source and reports it pending on check', async () => {
+    const repo = await generatedRepo();
+    try {
+      const path = join(repo.root, LOCK);
+      const current = JSON.parse(await readFile(path, 'utf8')) as Record<string, unknown>;
+      delete current['source'];
+      current['schemaVersion'] = 2;
+      await writeFile(path, `${JSON.stringify(current, null, 2)}\n`, 'utf8');
+
+      const version2 = await readLockfile(repo.root);
+      expect(version2?.schemaVersion).toBe(LOCKFILE_SCHEMA_VERSION);
+      expect(version2?.readVersion).toBe(2);
+      expect(version2?.source).toEqual({ kind: 'local' });
+
+      const checked = await runCheck(repo.root, new FakeRenderTarget());
+      expect(checked.ok).toBe(true);
+      expect(checked.drift).toEqual([]);
+      expect(checked.checked).toEqual([]);
+      expect(checked.pending).toEqual([
+        {
+          path: LOCK,
+          detail: 'version 2 record; run generate to upgrade it to version 3',
+        },
+      ]);
+    } finally {
+      await repo.cleanup();
+    }
+  });
+
+  it('refuses a remote source record carrying a token, URL or timestamp key', () => {
+    const document = {
+      schemaVersion: LOCKFILE_SCHEMA_VERSION,
+      product: { name: 'farna-bootstrapper', version: '0.5.1' },
+      renderer: { name: 'rulesync', version: '43.20.1', integrity: 'sha512-test' },
+      source: {
+        kind: 'farna-control',
+        agentId: '11111111-1111-4111-8111-111111111111',
+        agentVersionId: '22222222-2222-4222-9222-222222222222',
+        bundleDigest: 'a'.repeat(64),
+        networkAccess: true,
+      },
+      targets: {},
+      warnings: [],
+    };
+    expect(lockfileDocumentSchema.safeParse(document).success).toBe(true);
+    for (const key of ['token', 'url', 'host', 'fetchedAt']) {
+      const bad = { ...document, source: { ...document.source, [key]: 'x' } };
+      expect(lockfileDocumentSchema.safeParse(bad).success).toBe(false);
+    }
+    const local: Record<string, unknown> = {
+      ...document,
+      source: { kind: 'local' },
+    };
+    expect(lockfileDocumentSchema.safeParse(local).success).toBe(true);
+    expect(
+      lockfileDocumentSchema.safeParse({
+        ...local,
+        source: { kind: 'local', host: 'x' },
+      }).success,
+    ).toBe(false);
+  });
+
   it('upgrades a version 1 lockfile on generate, and check passes before and after', async () => {
     const repo = await generatedRepo();
     try {
@@ -361,8 +423,8 @@ describe('lockfile reading', () => {
       const result = await runGenerate({ cwd: repo.root, dryRun: false }, new FakeRenderTarget());
       expect(result.ok).toBe(true);
       const upgraded = await readLockfile(repo.root);
-      expect(upgraded?.schemaVersion).toBe(2);
-      expect(upgraded?.readVersion).toBe(2);
+      expect(upgraded?.schemaVersion).toBe(3);
+      expect(upgraded?.readVersion).toBe(3);
       expect(Object.keys(upgraded?.targets ?? {})).toEqual(['claudecode']);
       expect(upgraded?.targets['claudecode']?.mode).toBe('agent');
       expect(upgraded?.targets['claudecode']?.activePersona).toBeNull();

@@ -26,6 +26,7 @@ import {
   type LockFileEntry,
   type Lockfile,
   type LockGuidance,
+  type LockSource,
   type RenderedFile,
   readLockfile,
 } from '../../lock/lockfile.js';
@@ -45,6 +46,7 @@ import {
   structuredOwnedKeys,
 } from '../../render/structured.js';
 import { type StrictOutcome, strictOutcome, type Warning } from '../../report/warnings.js';
+import { resolveSourceContext, type SourceCommandOptions } from '../../source/remote.js';
 
 export type DriftKind = 'missing' | 'modified' | 'unexpected';
 
@@ -56,7 +58,7 @@ export type DriftItem = {
   detail: string;
 };
 
-export type CheckOptions = {
+export type CheckOptions = SourceCommandOptions & {
   /** The `--persona` override. It selects profile mode and wins over the config. */
   persona?: string;
   /** Exit 1 when the source produces any warning, even with no drift. */
@@ -87,6 +89,8 @@ export type PendingItem = {
 export type CheckResult = {
   ok: boolean;
   exitCode: 0 | typeof EXIT.drift;
+  /** The source record used for this check. */
+  source: LockSource;
   /** One entry per configured target, in target-id order. */
   targets: CheckTargetResult[];
   /**
@@ -495,6 +499,7 @@ function addInventoryIssues(
  */
 async function guidanceInventorySha(
   repoRoot: string,
+  sourceRoot: string,
   prepared: PreparedRender,
   lockfile: Lockfile | undefined,
   targets: CheckTargetResult[],
@@ -503,7 +508,7 @@ async function guidanceInventorySha(
   if (guidanceTarget === undefined) {
     return undefined;
   }
-  const config = await loadConfig(repoRoot);
+  const config = await loadConfig(sourceRoot);
   const recordedGuidance = lockfile?.targets[guidanceTarget.source.target]?.guidance ?? [];
   const nativeDirectories = new Set<string>();
   for (const unit of guidanceTarget.source.guidance) {
@@ -548,6 +553,7 @@ async function lockfileOutcome(
   lockfile: Lockfile | undefined,
   freshLockfile: RenderedFile | undefined,
   digestChanged: boolean,
+  remoteSource: boolean,
 ): Promise<LockfileOutcome> {
   if (digestChanged) {
     // The digest names the cause, so the bytes are not compared. The lockfile
@@ -564,15 +570,31 @@ async function lockfileOutcome(
       ],
     };
   }
-  if (lockfile?.readVersion === 1) {
-    // The migration case: `check` continues to pass on a version 1 document
-    // until the next `generate` rewrites it as version 2, so the format
-    // upgrade is neither drift nor a comparison that ran.
+  if (lockfile !== undefined && lockfile.readVersion < 3) {
+    if (remoteSource) {
+      return {
+        checked: [],
+        pending: [],
+        drift: [
+          managedDrift(
+            LOCK_PATH,
+            'modified',
+            'the recorded lockfile predates the farna-control source; re-run generate',
+          ),
+        ],
+      };
+    }
+    // The migration case: a legacy local document keeps checking clean until
+    // the next `generate` rewrites it as version 3, so the format upgrade is
+    // neither drift nor a comparison that ran.
     return {
       checked: [],
       drift: [],
       pending: [
-        { path: LOCK_PATH, detail: 'version 1 record; run generate to upgrade it to version 2' },
+        {
+          path: LOCK_PATH,
+          detail: `version ${lockfile.readVersion} record; run generate to upgrade it to version 3`,
+        },
       ],
     };
   }
@@ -652,7 +674,22 @@ export async function runCheck(
   renderer: RenderTarget,
   options: CheckOptions = {},
 ): Promise<CheckResult> {
+  const context = await resolveSourceContext(options);
+  try {
+    return await executeCheck(repoRoot, renderer, options, context);
+  } finally {
+    await context.cleanup();
+  }
+}
+
+async function executeCheck(
+  repoRoot: string,
+  renderer: RenderTarget,
+  options: CheckOptions,
+  context: Awaited<ReturnType<typeof resolveSourceContext>>,
+): Promise<CheckResult> {
   await assertRealDirectory(join(repoRoot, ROOT_DIR), ROOT_DIR);
+  const sourceRoot = context.sourceRoot ?? repoRoot;
 
   const lockfile = await readLockfile(repoRoot);
   if (lockfile !== undefined) {
@@ -661,6 +698,9 @@ export async function runCheck(
 
   const prepared = await prepareRender(repoRoot, renderer, {
     ...(options.persona === undefined ? {} : { persona: options.persona }),
+    ...(context.sourceRoot === undefined ? {} : { sourceRoot: context.sourceRoot }),
+    ...(context.bundle === undefined ? {} : { expectedBundle: context.bundle }),
+    source: context.source,
   });
   if (lockfile === undefined) {
     await assertNoUnrecordedOutputs(repoRoot, prepared.files);
@@ -676,13 +716,20 @@ export async function runCheck(
     targets.push(await checkTarget(repoRoot, target, lockfile, digestChanged)); // NOSONAR typescript:S9382 — target order keeps a filesystem error deterministic across runs
   }
 
-  const profileTreeSha = await guidanceInventorySha(repoRoot, prepared, lockfile, targets);
+  const profileTreeSha = await guidanceInventorySha(
+    repoRoot,
+    sourceRoot,
+    prepared,
+    lockfile,
+    targets,
+  );
 
   const runOutcome = await lockfileOutcome(
     repoRoot,
     lockfile,
     prepared.files.find((file) => file.path === LOCK_PATH),
     digestChanged,
+    context.source.kind === 'farna-control',
   );
   const runDrift = runOutcome.drift;
   attachUnproducedDrift(lockfile, prepared, targets, runDrift);
@@ -698,6 +745,7 @@ export async function runCheck(
   return {
     ok: !failed,
     exitCode: failed ? EXIT.drift : EXIT.ok,
+    source: prepared.source,
     targets,
     checked: runOutcome.checked,
     drift: runDrift,

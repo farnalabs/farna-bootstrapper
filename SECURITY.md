@@ -45,7 +45,11 @@ In scope, because these are the properties the product claims:
 - **Renderer identity** — a renderer other than the pinned version, or a different tarball
   integrity, being accepted;
 - **Supply chain** — a production dependency that makes a network call or collects telemetry, or a
-  published tarball that contains repository-only files.
+  published tarball that contains repository-only files;
+- **Remote source boundary** — following redirects or cross-origin responses, accepting a bundle
+  whose raw-byte SHA-256 differs from the pinned digest, a path/symlink/executable escape in a
+  bundle, a secret reference or credential in a bundle, a token reaching logs/errors/files/the
+  lockfile, or plain HTTP to a public control host without the explicit loopback/private opt-in.
 
 Out of scope:
 
@@ -60,6 +64,9 @@ Out of scope:
 
 ## What the product does and does not do
 
-`farna-bootstrapper` is a build-time compiler. It makes no network request of its own while
-generating or checking, sends no telemetry, has no Farna Control dependency, and never executes a
-hook, MCP server or command it writes. A report that shows otherwise is a security report.
+`farna-bootstrapper` is a build-time compiler. Local `.farna/` source generation and checking make
+no network request of their own; the explicit `--source farna-control` mode performs one bounded
+fetch to the operator-configured Farna Control origin and verifies raw bytes against
+`--expect-digest` before parsing or writing. It sends no telemetry, has no Farna-operated dependency
+or hosted service, and never executes a hook, MCP server or command it writes. A report that shows
+otherwise is a security report.

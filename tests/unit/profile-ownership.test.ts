@@ -808,6 +808,7 @@ describe('reporting', () => {
     const report = formatGenerate({
       ok: true,
       dryRun: false,
+      source: { kind: 'local' },
       adopted: [],
       targets: [
         {
@@ -941,6 +942,7 @@ describe('reporting', () => {
     const report = formatCheck({
       ok: true,
       exitCode: 0,
+      source: { kind: 'local' },
       targets: [
         {
           target: 'opencode',
