@@ -96,7 +96,7 @@ async function generated(fixture = 'demo'): Promise<TempRepo> {
 }
 
 /**
- * Rewrite the generated version 2 lockfile as the version 1 document an
+ * Rewrite the generated current lockfile as the version 1 document an
  * existing repository holds, without changing its content.
  */
 async function downgradeLock(repo: TempRepo): Promise<void> {
@@ -435,7 +435,7 @@ describe('the built CLI', () => {
     // machine and reports a slow run as a failure.
   }, 20_000);
 
-  it('reports a clean version 2 lockfile as checked', async () => {
+  it('reports a clean version 3 lockfile as checked', async () => {
     const repo = await generated();
     try {
       const result = await runCli(repo.root, ['check', '--json']);
@@ -460,7 +460,7 @@ describe('the built CLI', () => {
       expect(body['pending']).toEqual([
         {
           path: '.farna/lock.json',
-          detail: 'version 1 record; run generate to upgrade it to version 2',
+          detail: 'version 1 record; run generate to upgrade it to version 3',
         },
       ]);
       expect(driftOf(body)).toEqual([]);
@@ -470,7 +470,7 @@ describe('the built CLI', () => {
       expect(human.code).toBe(0);
       expect(human.stdout).toContain('run-level');
       expect(human.stdout).toContain(
-        'pending      .farna/lock.json (version 1 record; run generate to upgrade it to version 2)',
+        'pending      .farna/lock.json (version 1 record; run generate to upgrade it to version 3)',
       );
       // The run-level section reports only the pending entry, never a
       // "match" claim for the lockfile that was not compared.

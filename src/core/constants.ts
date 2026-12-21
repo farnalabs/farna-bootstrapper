@@ -16,13 +16,36 @@ export const PRODUCT_VERSION = '0.5.1';
  */
 export const CONFIG_SCHEMA_VERSION = 1 as const;
 /**
- * The `.farna/lock.json` document. A version 1 document is still read and
- * normalised to the version 2 in-memory shape; writing always produces version
- * 2, so the first `generate` after an upgrade rewrites the file.
+ * The `.farna/lock.json` document. A version 1 or 2 document is still read and
+ * normalised to the current in-memory shape; writing always produces version 3,
+ * so the first `generate` after an upgrade rewrites the file. Version 3 adds
+ * the source record (`kind`, remote agent ids/digest) alongside the existing
+ * bootstrapper (`product`) and renderer pins.
  */
-export const LOCKFILE_SCHEMA_VERSION = 2 as const;
+export const LOCKFILE_SCHEMA_VERSION = 3 as const;
+/** The previous lockfile document version accepted on read and upgraded on write. */
+export const LOCKFILE_SCHEMA_VERSION_V2 = 2 as const;
 /** The `--json` payload envelope every command emits. */
 export const CLI_SCHEMA_VERSION = 2 as const;
+
+/** The source modes the compiler accepts. Local is the default. */
+export const SOURCE_MODES = ['local', 'farna-control'] as const;
+export type SourceMode = (typeof SOURCE_MODES)[number];
+export const SOURCE_LOCAL = 'local' as const satisfies SourceMode;
+export const SOURCE_FARNA_CONTROL = 'farna-control' as const satisfies SourceMode;
+
+/** Environment-only inputs for remote source mode. Never read from argv/files. */
+export const CONTROL_URL_ENV = 'FARNA_CONTROL_URL';
+export const BUNDLE_TOKEN_ENV = 'FARNA_CONTROL_AGENT_BUNDLE_TOKEN';
+
+/** The runner-facing bundle contract version and its bounded limits. */
+export const BUNDLE_SCHEMA_VERSION = 1 as const;
+/** Total response-body cap for one remote bundle (2 MiB). */
+export const BUNDLE_MAX_BYTES = 2 * 1024 * 1024;
+/** Maximum number of source files one bundle may carry. */
+export const BUNDLE_MAX_FILES = 512;
+/** One bounded fetch must finish within this timeout. */
+export const BUNDLE_FETCH_TIMEOUT_MS = 15_000;
 
 /**
  * The OpenCode major each OpenCode target is measured against. `opencode` is
@@ -541,7 +564,7 @@ export function workspaceKindsOf(target: SupportedTarget): readonly ResourceKind
   return isOpencodeTarget(target) ? OPENCODE_WORKSPACE_KINDS : CLAUDE_WORKSPACE_KINDS;
 }
 
-export type ExitCode = 0 | 1 | 2 | 3 | 4 | 5;
+export type ExitCode = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 
 export const EXIT = {
   ok: 0,
@@ -553,6 +576,8 @@ export const EXIT = {
   /** `check` reports drift as exit 1. Drift is not an exception, so it has no F-code. */
   drift: 1,
   renderFailed: 5,
+  /** Remote source fetch or validation failed. Never falls back to local source. */
+  sourceFailed: 6,
 } as const satisfies Record<string, ExitCode>;
 
 /** The code a drift item carries in a `check` payload. Not an error code. */
@@ -575,7 +600,15 @@ export type ErrorCode =
   | 'F009_RENDER_FAILED'
   | 'F010_RENDERER_MISMATCH'
   | 'F011_PERMISSION_UNMAPPED'
-  | 'F012_WRITE_FAILED';
+  | 'F012_WRITE_FAILED'
+  | 'F013_SOURCE_CONFIG'
+  | 'F014_SOURCE_AUTH_FAILED'
+  | 'F015_SOURCE_UNREACHABLE'
+  | 'F016_SOURCE_DIGEST_MISMATCH'
+  | 'F017_SOURCE_INVALID_BUNDLE'
+  | 'F018_SOURCE_TOO_LARGE'
+  | 'F019_SOURCE_PATH_UNSAFE'
+  | 'F020_SOURCE_UNSUPPORTED_SCHEMA';
 
 /**
  * A code the CLI can report. `ErrorCode` is the exception table; `DRIFT_CODE`
@@ -596,6 +629,14 @@ export const EXIT_BY_CODE: Record<ErrorCode, ExitCode> = {
   F010_RENDERER_MISMATCH: EXIT.renderFailed,
   F011_PERMISSION_UNMAPPED: EXIT.refused,
   F012_WRITE_FAILED: EXIT.renderFailed,
+  F013_SOURCE_CONFIG: EXIT.sourceFailed,
+  F014_SOURCE_AUTH_FAILED: EXIT.sourceFailed,
+  F015_SOURCE_UNREACHABLE: EXIT.sourceFailed,
+  F016_SOURCE_DIGEST_MISMATCH: EXIT.sourceFailed,
+  F017_SOURCE_INVALID_BUNDLE: EXIT.sourceFailed,
+  F018_SOURCE_TOO_LARGE: EXIT.sourceFailed,
+  F019_SOURCE_PATH_UNSAFE: EXIT.sourceFailed,
+  F020_SOURCE_UNSUPPORTED_SCHEMA: EXIT.sourceFailed,
 };
 
 export type Severity = 'error' | 'high' | 'medium' | 'low' | 'info';

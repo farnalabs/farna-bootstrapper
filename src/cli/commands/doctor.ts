@@ -22,6 +22,7 @@ import {
 import { invalidConfig } from '../../core/errors.js';
 import { assertGuidanceCeiling, explainGuidance, renderGuidanceRoot } from '../../guidance/emit.js';
 import { resolveExplainPath, type ScopeMatch, scopeEntryProblem } from '../../guidance/scope.js';
+import type { LockSource } from '../../lock/lockfile.js';
 import {
   type StrictOutcome,
   sortWarnings,
@@ -29,6 +30,13 @@ import {
   type Warning,
 } from '../../report/warnings.js';
 import { loadSource, type SourceTree } from '../../source/load.js';
+import {
+  assertBundleHarnessConfigured,
+  assertBundleMatchesResolvedSource,
+  type BundleIdentity,
+  resolveSourceContext,
+  type SourceCommandOptions,
+} from '../../source/remote.js';
 
 /** One resolved resource with the attribution `doctor` prints. */
 export type DoctorResource = {
@@ -124,6 +132,8 @@ export type DoctorTargetResult = {
 export type DoctorResult = {
   ok: boolean;
   configPath: string;
+  /** The source record used for this validation. */
+  source: LockSource;
   /** One entry per configured target, in target-id order. */
   targets: DoctorTargetResult[];
   /** Present only when `--explain <path>` was passed. */
@@ -268,11 +278,15 @@ function doctorTarget(
   tree: SourceTree,
   config: Config,
   target: SupportedTarget,
+  expectedBundle?: BundleIdentity,
 ): { result: DoctorTargetResult; warnings: Warning[]; source: ResolvedSource } {
   // Resolve the target through a config scoped to that one id, so the loop is
   // genuinely per target rather than reusing the run's first target.
   const scoped: Config = { ...config, targets: { [target]: config.targets[target] ?? {} } };
   const source = resolveSource(tree, scoped);
+  if (expectedBundle !== undefined && target === expectedBundle.harness) {
+    assertBundleMatchesResolvedSource(expectedBundle, source);
+  }
 
   const modelClasses = Object.keys(config.models ?? {}).length;
   const personas = source.personas.map(doctorPersona);
@@ -360,7 +374,7 @@ function doctorTarget(
  * A failure throws the loader's or resolver's own `FarnaError`, so the exit
  * code and the code are the ones `generate` would produce for the same source.
  */
-export type DoctorOptions = {
+export type DoctorOptions = SourceCommandOptions & {
   /**
    * Explain one repo-relative path: print the resolved guidance set and, for
    * every scoped unit, each scope's selector result. The matcher is the one
@@ -403,15 +417,33 @@ export async function runDoctor(
   repoRoot: string,
   options: DoctorOptions = {},
 ): Promise<DoctorResult> {
-  const config = await loadConfig(repoRoot);
-  const tree = await loadSource(repoRoot);
+  const context = await resolveSourceContext(options);
+  try {
+    return await executeDoctor(repoRoot, options, context);
+  } finally {
+    await context.cleanup();
+  }
+}
+
+async function executeDoctor(
+  repoRoot: string,
+  options: DoctorOptions,
+  context: Awaited<ReturnType<typeof resolveSourceContext>>,
+): Promise<DoctorResult> {
+  const sourceRoot = context.sourceRoot ?? repoRoot;
+  const config = await loadConfig(sourceRoot);
+  const tree = await loadSource(sourceRoot);
   assertNoOrphanGuidance(tree);
+  const configured = configuredTargets(config);
+  if (context.bundle !== undefined) {
+    assertBundleHarnessConfigured(context.bundle, configured);
+  }
 
   const targets: DoctorTargetResult[] = [];
   const warnings: Warning[] = [];
   const resolved: Array<{ result: DoctorTargetResult; source: ResolvedSource }> = [];
-  for (const target of configuredTargets(config)) {
-    const validated = doctorTarget(tree, config, target);
+  for (const target of configured) {
+    const validated = doctorTarget(tree, config, target, context.bundle);
     targets.push(validated.result);
     resolved.push({ result: validated.result, source: validated.source });
     warnings.push(...validated.warnings);
@@ -443,6 +475,7 @@ export async function runDoctor(
   return {
     ok: !strict.failed,
     configPath: CONFIG_PATH,
+    source: context.source,
     targets,
     ...(explain === undefined ? {} : { explain }),
     warnings: sorted,

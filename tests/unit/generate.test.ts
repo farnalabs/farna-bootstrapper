@@ -73,7 +73,7 @@ describe('generate with the injected renderer', () => {
           }
         >;
       };
-      expect(lock.schemaVersion).toBe(2);
+      expect(lock.schemaVersion).toBe(3);
       expect(lock.renderer.name).toBe('fake-renderer');
       expect(lock.renderer.version).toBe('0.0.0-test');
       const target = lock.targets['claudecode'];

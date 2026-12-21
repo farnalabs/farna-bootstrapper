@@ -6,6 +6,7 @@ import {
   entryKey,
   type LockFileEntry,
   type Lockfile,
+  type LockSource,
   lockfileFiles,
   lockfileTargetOf,
   readLockfile,
@@ -24,8 +25,9 @@ import { type PreparedRender, prepareRender } from '../../render/prepare.js';
 import { mergeRegionText, regionEntryKey, regionIdOf } from '../../render/region.js';
 import { mergeStructuredText, structuredOwnedKeys } from '../../render/structured.js';
 import { type StrictOutcome, strictOutcome, type Warning } from '../../report/warnings.js';
+import { resolveSourceContext, type SourceCommandOptions } from '../../source/remote.js';
 
-export type GenerateOptions = {
+export type GenerateOptions = SourceCommandOptions & {
   cwd: string;
   dryRun: boolean;
   /** The `--persona` override. It selects profile mode and wins over the config. */
@@ -77,6 +79,8 @@ export type GenerateTargetResult = {
 export type GenerateResult = {
   ok: boolean;
   dryRun: boolean;
+  /** The source record written to the lockfile and reported in --json. */
+  source: LockSource;
   /** Paths taken over by `--adopt` (or, in a dry run, that would be). */
   adopted: string[];
   /** One entry per configured target, in target-id order. */
@@ -158,6 +162,7 @@ function assembleResult(
   return {
     ok: true,
     dryRun,
+    source: prepared.source,
     adopted: [...adopted],
     targets,
     files: files.filter((file) => !owned.has(file.path)),
@@ -181,6 +186,7 @@ function refusedResult(
   return {
     ok: false,
     dryRun,
+    source: prepared.source,
     adopted: [],
     targets: prepared.targets.map((target) => ({
       target: target.source.target,
@@ -411,79 +417,87 @@ export async function runGenerate(
   renderer: RenderTarget,
 ): Promise<GenerateResult> {
   const adopt = options.adopt === true;
-  return await withGenerateLock(options.cwd, async () => {
-    const prepared = await prepareRender(options.cwd, renderer, {
-      ...(options.persona === undefined ? {} : { persona: options.persona }),
-    });
-    const strict = strictOutcome(options.strict === true, prepared.warnings);
-    // `--strict` fails closed before the lockfile is read, an orphan is
-    // removed or the first byte is written, so a warning cannot leave a
-    // partially updated tree.
-    if (strict.failed) {
-      return refusedResult(prepared, strict, options.dryRun);
-    }
-    const recorded = await recordedState(options.cwd);
-    const inspected = await inspectPlan(options.cwd, prepared.files);
-    const existing = existingOutputs(prepared.files, inspected);
-    if (recorded.lockfile === undefined && existing.length > 0 && !adopt) {
-      throw lockfileMissing(existing);
-    }
-    assertOwnership(prepared.files, inspected, recorded.keys, adopt);
-    // Adoption is keyed like every other recorded-set comparison: a region file
-    // recorded as `path#region:<id>` is not adopted merely because its path is
-    // new to the plan.
-    const plannedKeys = new Map(prepared.files.map((file) => [file.path, entryKey(file)]));
-    const adopted = existing.filter((path) => {
-      const key = plannedKeys.get(path);
-      return key === undefined || !recorded.keys.has(key);
-    });
-    const expected = new Set(prepared.files.map((file) => entryKey(file)));
-    const orphans = await planOrphans(options.cwd, recorded.entries, expected);
-    const planned = mergePlannedFiles(prepared.files, inspected, recorded.keys, adopt);
+  const context = await resolveSourceContext(options);
+  try {
+    return await withGenerateLock(options.cwd, async () => {
+      const prepared = await prepareRender(options.cwd, renderer, {
+        ...(options.persona === undefined ? {} : { persona: options.persona }),
+        ...(context.sourceRoot === undefined ? {} : { sourceRoot: context.sourceRoot }),
+        ...(context.bundle === undefined ? {} : { expectedBundle: context.bundle }),
+        source: context.source,
+      });
+      const strict = strictOutcome(options.strict === true, prepared.warnings);
+      // `--strict` fails closed before the lockfile is read, an orphan is
+      // removed or the first byte is written, so a warning cannot leave a
+      // partially updated tree.
+      if (strict.failed) {
+        return refusedResult(prepared, strict, options.dryRun);
+      }
+      const recorded = await recordedState(options.cwd);
+      const inspected = await inspectPlan(options.cwd, prepared.files);
+      const existing = existingOutputs(prepared.files, inspected);
+      if (recorded.lockfile === undefined && existing.length > 0 && !adopt) {
+        throw lockfileMissing(existing);
+      }
+      assertOwnership(prepared.files, inspected, recorded.keys, adopt);
+      // Adoption is keyed like every other recorded-set comparison: a region file
+      // recorded as `path#region:<id>` is not adopted merely because its path is
+      // new to the plan.
+      const plannedKeys = new Map(prepared.files.map((file) => [file.path, entryKey(file)]));
+      const adopted = existing.filter((path) => {
+        const key = plannedKeys.get(path);
+        return key === undefined || !recorded.keys.has(key);
+      });
+      const expected = new Set(prepared.files.map((file) => entryKey(file)));
+      const orphans = await planOrphans(options.cwd, recorded.entries, expected);
+      const planned = mergePlannedFiles(prepared.files, inspected, recorded.keys, adopt);
 
-    if (options.dryRun) {
-      const files: GenerateFileStatus[] = [];
-      for (const file of planned) {
-        // Compare bytes: decoded text can collapse an invalid byte and a genuine
-        // U+FFFD to the same string, reporting "unchanged" for a file that needs
-        // repair.
-        const current = inspected.get(file.path)?.existing;
-        const matches = current?.equals(Buffer.from(file.bytes, 'utf8')) === true;
-        files.push({
-          path: file.path,
-          status: matches ? 'unchanged' : 'would-write',
-        });
+      if (options.dryRun) {
+        const files: GenerateFileStatus[] = [];
+        for (const file of planned) {
+          // Compare bytes: decoded text can collapse an invalid byte and a genuine
+          // U+FFFD to the same string, reporting "unchanged" for a file that needs
+          // repair.
+          const current = inspected.get(file.path)?.existing;
+          const matches = current?.equals(Buffer.from(file.bytes, 'utf8')) === true;
+          files.push({
+            path: file.path,
+            status: matches ? 'unchanged' : 'would-write',
+          });
+        }
+        return assembleResult(
+          prepared,
+          recorded.lockfile,
+          files,
+          orphans.map((orphan) => ({
+            path: orphan.entry.path,
+            status:
+              orphan.action === 'remove' ? ('would-remove' as const) : ('would-update' as const),
+          })),
+          adopted,
+          true,
+          strict,
+        );
+      }
+
+      const removed = await removeOrphans(options.cwd, orphans);
+      let committed: Awaited<ReturnType<typeof commitFiles>>;
+      try {
+        committed = await commitFiles(options.cwd, planned, options.commitOperations ?? {});
+      } catch (error) {
+        throw commitFailure(error, removed);
       }
       return assembleResult(
         prepared,
         recorded.lockfile,
-        files,
-        orphans.map((orphan) => ({
-          path: orphan.entry.path,
-          status:
-            orphan.action === 'remove' ? ('would-remove' as const) : ('would-update' as const),
-        })),
+        committed.statuses,
+        removed.toSorted((a, b) => compareCodepoints(a.path, b.path)),
         adopted,
-        true,
+        false,
         strict,
       );
-    }
-
-    const removed = await removeOrphans(options.cwd, orphans);
-    let committed: Awaited<ReturnType<typeof commitFiles>>;
-    try {
-      committed = await commitFiles(options.cwd, planned, options.commitOperations ?? {});
-    } catch (error) {
-      throw commitFailure(error, removed);
-    }
-    return assembleResult(
-      prepared,
-      recorded.lockfile,
-      committed.statuses,
-      removed.toSorted((a, b) => compareCodepoints(a.path, b.path)),
-      adopted,
-      false,
-      strict,
-    );
-  });
+    });
+  } finally {
+    await context.cleanup();
+  }
 }

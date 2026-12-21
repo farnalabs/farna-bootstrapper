@@ -20,6 +20,7 @@ import {
   formatInit,
   formatJson,
 } from '../report/format.js';
+import type { SourceCommandOptions } from '../source/remote.js';
 import { allCheckDrift, runCheck } from './commands/check.js';
 import { runDoctor } from './commands/doctor.js';
 import { runGenerate } from './commands/generate.js';
@@ -41,6 +42,26 @@ type CommandOutcome = {
   text: string;
   exitCode: number;
 };
+
+type SourceCliOptions = {
+  source?: string;
+  agentVersionId?: string;
+  expectDigest?: string;
+  controlUrl?: string;
+  allowInsecureHttp?: boolean;
+};
+
+function sourceCommandOptions(options: SourceCliOptions): SourceCommandOptions {
+  return {
+    ...(options.source === undefined ? {} : { source: options.source }),
+    ...(options.agentVersionId === undefined ? {} : { agentVersionId: options.agentVersionId }),
+    ...(options.expectDigest === undefined ? {} : { expectDigest: options.expectDigest }),
+    ...(options.controlUrl === undefined ? {} : { controlUrl: options.controlUrl }),
+    ...(options.allowInsecureHttp === undefined
+      ? {}
+      : { allowInsecureHttp: options.allowInsecureHttp }),
+  };
+}
 
 /** The one machine-readable failure object: the same keys for every command. */
 export function failureObject(command: string | null, error: FarnaError): Record<string, unknown> {
@@ -177,25 +198,39 @@ remains the default.`,
     .description('validate the source without rendering or writing anything')
     .option('--explain <path>', 'print the resolved guidance set and selector chain for a path')
     .option('--strict', 'exit 1 when the source produces any warning')
+    .option('--source <source>', 'source mode: local (default) or farna-control', 'local')
+    .option('--agent-version-id <id>', 'exact published agent version id (farna-control source)')
+    .option('--expect-digest <sha256>', 'pinned bundle_digest (farna-control source)')
+    .option('--control-url <url>', 'Farna Control base URL (or FARNA_CONTROL_URL)')
+    .option('--allow-insecure-http', 'allow plain HTTP only for a loopback or private control host')
     .option('--json', 'print one JSON object')
-    .action(async (options: { explain?: string; strict?: boolean; json?: boolean }) => {
-      await emit('doctor', options.json === true, context, async () => {
-        const result = await runDoctor(context.cwd, {
-          ...(options.explain === undefined ? {} : { explain: options.explain }),
-          strict: options.strict === true,
-        });
-        return {
-          payload: {
-            schemaVersion: CLI_SCHEMA_VERSION,
-            command: 'doctor',
-            ...result,
+    .action(
+      async (
+        options: {
+          explain?: string;
+          strict?: boolean;
+          json?: boolean;
+        } & SourceCliOptions,
+      ) => {
+        await emit('doctor', options.json === true, context, async () => {
+          const result = await runDoctor(context.cwd, {
+            ...(options.explain === undefined ? {} : { explain: options.explain }),
+            ...sourceCommandOptions(options),
+            strict: options.strict === true,
+          });
+          return {
+            payload: {
+              schemaVersion: CLI_SCHEMA_VERSION,
+              command: 'doctor',
+              ...result,
+              exitCode: result.ok ? EXIT.ok : EXIT.invalidConfig,
+            },
+            text: formatDoctor(result),
             exitCode: result.ok ? EXIT.ok : EXIT.invalidConfig,
-          },
-          text: formatDoctor(result),
-          exitCode: result.ok ? EXIT.ok : EXIT.invalidConfig,
-        };
-      });
-    });
+          };
+        });
+      },
+    );
 
   program
     .command('report')
@@ -224,15 +259,22 @@ remains the default.`,
     )
     .option('--persona <id>', 'run profile mode as this persona (overrides the configured active)')
     .option('--strict', 'write nothing and exit 1 when the source produces any warning')
+    .option('--source <source>', 'source mode: local (default) or farna-control', 'local')
+    .option('--agent-version-id <id>', 'exact published agent version id (farna-control source)')
+    .option('--expect-digest <sha256>', 'pinned bundle_digest (farna-control source)')
+    .option('--control-url <url>', 'Farna Control base URL (or FARNA_CONTROL_URL)')
+    .option('--allow-insecure-http', 'allow plain HTTP only for a loopback or private control host')
     .option('--json', 'print one JSON object')
     .action(
-      async (options: {
-        adopt?: boolean;
-        dryRun?: boolean;
-        json?: boolean;
-        persona?: string;
-        strict?: boolean;
-      }) => {
+      async (
+        options: {
+          adopt?: boolean;
+          dryRun?: boolean;
+          json?: boolean;
+          persona?: string;
+          strict?: boolean;
+        } & SourceCliOptions,
+      ) => {
         await emit('generate', options.json === true, context, async () => {
           const result = await runGenerate(
             {
@@ -240,6 +282,7 @@ remains the default.`,
               dryRun: options.dryRun === true,
               ...(options.adopt === true ? { adopt: true } : {}),
               ...(options.persona === undefined ? {} : { persona: options.persona }),
+              ...sourceCommandOptions(options),
               strict: options.strict === true,
             },
             context.renderer,
@@ -264,39 +307,49 @@ remains the default.`,
     .description('regenerate into a temporary directory and compare with the repository')
     .option('--persona <id>', 'run profile mode as this persona (overrides the configured active)')
     .option('--strict', 'exit 1 when the source produces any warning')
+    .option('--source <source>', 'source mode: local (default) or farna-control', 'local')
+    .option('--agent-version-id <id>', 'exact published agent version id (farna-control source)')
+    .option('--expect-digest <sha256>', 'pinned bundle_digest (farna-control source)')
+    .option('--control-url <url>', 'Farna Control base URL (or FARNA_CONTROL_URL)')
+    .option('--allow-insecure-http', 'allow plain HTTP only for a loopback or private control host')
     .option('--json', 'print one JSON object')
-    .action(async (options: { json?: boolean; persona?: string; strict?: boolean }) => {
-      await emit('check', options.json === true, context, async () => {
-        const result = await runCheck(context.cwd, context.renderer, {
-          ...(options.persona === undefined ? {} : { persona: options.persona }),
-          strict: options.strict === true,
-        });
-        const payload: Record<string, unknown> = {
-          schemaVersion: CLI_SCHEMA_VERSION,
-          command: 'check',
-          ...result,
-        };
-        if (!result.ok) {
-          // The same failure keys the typed-error path carries, so a consumer
-          // never has to special-case drift to learn it failed. The top-level
-          // code is always the drift code; an item's own code (`W107` for
-          // content outside ownership) stays in the `drift` array, because a
-          // path that sorts first must not decide what kind of failure the run
-          // is. A `--strict` failure with no drift has no drift code to carry.
-          const drift = allCheckDrift(result);
-          if (drift.length > 0) {
-            payload['code'] = DRIFT_CODE;
-            payload['subject'] = drift[0]?.path ?? null;
-            payload['message'] = 'managed output drifted from a fresh render';
-          } else {
-            payload['code'] = null;
-            payload['subject'] = null;
-            payload['message'] = `--strict failed: ${result.strict.warningCount} warning(s)`;
+    .action(
+      async (
+        options: { json?: boolean; persona?: string; strict?: boolean } & SourceCliOptions,
+      ) => {
+        await emit('check', options.json === true, context, async () => {
+          const result = await runCheck(context.cwd, context.renderer, {
+            ...(options.persona === undefined ? {} : { persona: options.persona }),
+            ...sourceCommandOptions(options),
+            strict: options.strict === true,
+          });
+          const payload: Record<string, unknown> = {
+            schemaVersion: CLI_SCHEMA_VERSION,
+            command: 'check',
+            ...result,
+          };
+          if (!result.ok) {
+            // The same failure keys the typed-error path carries, so a consumer
+            // never has to special-case drift to learn it failed. The top-level
+            // code is always the drift code; an item's own code (`W107` for
+            // content outside ownership) stays in the `drift` array, because a
+            // path that sorts first must not decide what kind of failure the run
+            // is. A `--strict` failure with no drift has no drift code to carry.
+            const drift = allCheckDrift(result);
+            if (drift.length > 0) {
+              payload['code'] = DRIFT_CODE;
+              payload['subject'] = drift[0]?.path ?? null;
+              payload['message'] = 'managed output drifted from a fresh render';
+            } else {
+              payload['code'] = null;
+              payload['subject'] = null;
+              payload['message'] = `--strict failed: ${result.strict.warningCount} warning(s)`;
+            }
           }
-        }
-        return { payload, text: formatCheck(result), exitCode: result.exitCode };
-      });
-    });
+          return { payload, text: formatCheck(result), exitCode: result.exitCode };
+        });
+      },
+    );
 
   // A listener here replaces Commander's default "unknown command" error and
   // process exit, so the same machine-readable object can be emitted.

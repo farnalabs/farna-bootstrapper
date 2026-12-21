@@ -27,6 +27,19 @@ describe('the diagnostic exit table', () => {
     expect(EXIT_BY_CODE.F009_RENDER_FAILED).toBe(5);
     expect(EXIT_BY_CODE.F010_RENDERER_MISMATCH).toBe(5);
     expect(EXIT_BY_CODE.F012_WRITE_FAILED).toBe(5);
+    for (const code of [
+      'F013_SOURCE_CONFIG',
+      'F014_SOURCE_AUTH_FAILED',
+      'F015_SOURCE_UNREACHABLE',
+      'F016_SOURCE_DIGEST_MISMATCH',
+      'F017_SOURCE_INVALID_BUNDLE',
+      'F018_SOURCE_TOO_LARGE',
+      'F019_SOURCE_PATH_UNSAFE',
+      'F020_SOURCE_UNSUPPORTED_SCHEMA',
+    ] as const) {
+      expect(EXIT_BY_CODE[code]).toBe(6);
+    }
+    expect(EXIT.sourceFailed).toBe(6);
   });
 });
 

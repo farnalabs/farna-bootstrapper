@@ -15,6 +15,7 @@ import {
   LOCK_PATH,
   LOCKFILE_MAX_BYTES,
   LOCKFILE_SCHEMA_VERSION,
+  LOCKFILE_SCHEMA_VERSION_V2,
   MODE_AGENT,
   MODE_PROFILE,
   PRODUCT_NAME,
@@ -172,21 +173,40 @@ export type LockTarget = {
 };
 
 /**
+ * Where a lockfile's source came from. Local is the default and makes no
+ * network request; farna-control records the exact immutable ids and digest of
+ * the one bundle fetched, plus the network-use warning. It never records a
+ * URL, host, token, credential or fetch time.
+ */
+export type LockSource =
+  | { kind: 'local' }
+  | {
+      kind: 'farna-control';
+      agentId: string;
+      agentVersionId: string;
+      bundleDigest: string;
+      networkAccess: true;
+    };
+
+/**
  * The validated and normalised whole document. Every field the reader consumes
- * is checked. The in-memory shape is ALWAYS version 2: a version 1 document on
- * disk is normalised into one target entry, so every consumer sees one form.
+ * is checked. The in-memory shape is ALWAYS the current schema version (3):
+ * version 1 and version 2 documents on disk are normalised to it (with a local
+ * source), so every consumer sees one form.
  */
 export type Lockfile = {
   schemaVersion: typeof LOCKFILE_SCHEMA_VERSION;
   /**
-   * The version of the document this was read from, or 2 when freshly built. In
-   * memory only: never serialised. `check` uses it to skip the lockfile byte
-   * comparison for a version 1 document, which the next `generate` upgrades;
-   * comparing those bytes would report the migration itself as drift.
+   * The version of the document this was read from, or 3 when freshly built. In
+   * memory only: never serialised. `check` uses it to report a deliberate skip
+   * of the byte comparison for a legacy document, which the next `generate`
+   * upgrades; comparing those bytes would report the migration itself as drift.
    */
-  readVersion: 1 | 2;
+  readVersion: 1 | 2 | 3;
   product: { name: string; version: string };
   renderer: { name: string; version: string; integrity?: string | undefined };
+  /** The source record: local, or the pinned remote bundle and network warning. */
+  source: LockSource;
   /** Digest of the config plus every persona and resource file, shared by every target. */
   configDigest?: string | undefined;
   /** One entry per target, keyed by target id. */
@@ -378,6 +398,17 @@ const lockProductSchema = z.strictObject({
   version: z.string().min(1),
 });
 
+const lockSourceSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('local') }),
+  z.strictObject({
+    kind: z.literal('farna-control'),
+    agentId: z.string().min(1).max(128),
+    agentVersionId: z.string().min(1).max(128),
+    bundleDigest: sha256Schema,
+    networkAccess: z.literal(true),
+  }),
+]);
+
 /**
  * The version 1 document as it may appear on disk. `mode` and `activePersona`
  * are optional here so a lockfile written before profile mode existed still
@@ -423,9 +454,9 @@ export const lockfileTargetSchema = z.strictObject({
   files: z.array(lockFileEntrySchema),
 });
 
-/** The version 2 document this build writes. */
+/** The legacy version 2 document accepted on read. */
 export const lockfileDocumentV2Schema = z.strictObject({
-  schemaVersion: z.literal(LOCKFILE_SCHEMA_VERSION),
+  schemaVersion: z.literal(LOCKFILE_SCHEMA_VERSION_V2),
   product: lockProductSchema,
   renderer: lockRendererSchema,
   configDigest: sha256Schema.optional(),
@@ -437,14 +468,26 @@ export const lockfileDocumentV2Schema = z.strictObject({
   warnings: z.array(lockWarningSchema),
 });
 
+/** The version 3 document this build writes, adding the source record. */
+export const lockfileDocumentV3Schema = z.strictObject({
+  schemaVersion: z.literal(LOCKFILE_SCHEMA_VERSION),
+  product: lockProductSchema,
+  renderer: lockRendererSchema,
+  source: lockSourceSchema,
+  configDigest: sha256Schema.optional(),
+  targets: z.partialRecord(z.enum(TARGET_ENUM), lockfileTargetSchema),
+  warnings: z.array(lockWarningSchema),
+});
+
 /**
- * The document as it may appear on disk: a version 1 document is read and
- * normalised, a version 2 document is read as written. Writing always produces
- * version 2.
+ * The document as it may appear on disk: version 1 and 2 documents are read
+ * and normalised (as local source), a version 3 document is read as written.
+ * Writing always produces version 3.
  */
 export const lockfileDocumentSchema = z.discriminatedUnion('schemaVersion', [
   lockfileDocumentV1Schema,
   lockfileDocumentV2Schema,
+  lockfileDocumentV3Schema,
 ]);
 
 /**
@@ -604,7 +647,7 @@ export function buildLockfile(
   renderer: LockfileRenderer,
   entries: readonly LockTargetInput[],
   warnings: readonly Warning[],
-  derived: { configDigest: string },
+  derived: { configDigest: string; source?: LockSource },
 ): Lockfile {
   const targets: Record<string, LockTarget> = {};
   for (const entry of [...entries].sort((a, b) =>
@@ -621,9 +664,10 @@ export function buildLockfile(
   }
   return {
     schemaVersion: LOCKFILE_SCHEMA_VERSION,
-    readVersion: 2,
+    readVersion: 3,
     product: { name: PRODUCT_NAME, version: PRODUCT_VERSION },
     renderer,
+    source: derived.source ?? { kind: 'local' },
     configDigest: derived.configDigest,
     targets,
     warnings: warnings.map((entry) => ({
@@ -708,11 +752,15 @@ function parseLockfileBytes(bytes: Uint8Array): Lockfile {
   if (document.schemaVersion === 1) {
     return normaliseVersionOne(document);
   }
-  return normaliseVersionTwo(document);
+  if (document.schemaVersion === LOCKFILE_SCHEMA_VERSION_V2) {
+    return normaliseVersionTwo(document);
+  }
+  return normaliseVersionThree(document);
 }
 
 type VersionOneDocument = z.infer<typeof lockfileDocumentV1Schema>;
 type VersionTwoDocument = z.infer<typeof lockfileDocumentV2Schema>;
+type VersionThreeDocument = z.infer<typeof lockfileDocumentV3Schema>;
 
 /**
  * Normalise the mode of one target entry. A legacy lockfile has neither field:
@@ -746,6 +794,7 @@ function normaliseVersionOne(document: VersionOneDocument): Lockfile {
     readVersion: 1,
     product: document.product,
     renderer: document.renderer,
+    source: { kind: 'local' },
     ...(document.configDigest === undefined ? {} : { configDigest: document.configDigest }),
     targets: {
       [document.target]: {
@@ -791,6 +840,44 @@ function normaliseVersionTwo(document: VersionTwoDocument): Lockfile {
     readVersion: 2,
     product: document.product,
     renderer: document.renderer,
+    source: { kind: 'local' },
+    ...(document.configDigest === undefined ? {} : { configDigest: document.configDigest }),
+    targets,
+    warnings: document.warnings,
+  };
+}
+
+/** A version 3 document, with each entry's mode normalised the same way. */
+function normaliseVersionThree(document: VersionThreeDocument): Lockfile {
+  const targets: Record<string, LockTarget> = {};
+  const ids = (Object.keys(document.targets) as Array<keyof typeof document.targets>).sort(
+    compareCodepoints,
+  );
+  for (const target of ids) {
+    const entry = document.targets[target];
+    if (entry === undefined) {
+      continue;
+    }
+    const { mode, activePersona } = normaliseMode(
+      entry.mode,
+      entry.activePersona,
+      ` for target "${target}"`,
+    );
+    targets[target] = {
+      mode,
+      activePersona,
+      notLive: [...entry.notLive].sort(compareCodepoints),
+      personas: entry.personas,
+      guidance: [...(entry.guidance ?? [])].sort((a, b) => compareCodepoints(a.id, b.id)),
+      files: entry.files,
+    };
+  }
+  return {
+    schemaVersion: LOCKFILE_SCHEMA_VERSION,
+    readVersion: 3,
+    product: document.product,
+    renderer: document.renderer,
+    source: document.source,
     ...(document.configDigest === undefined ? {} : { configDigest: document.configDigest }),
     targets,
     warnings: document.warnings,
