@@ -166,6 +166,68 @@ describe('withGenerateLock edge paths', () => {
     }
   });
 
+  it('reports the lock held when the stale lock is replaced under the reclaim guard', async () => {
+    const repo = await lockRepo();
+    try {
+      await mkdir(join(repo.root, LOCK));
+      await writeFile(join(repo.root, LOCK, 'pid'), `${DEAD_PID}\n`, 'utf8');
+      let reads = 0;
+      vi.resetModules();
+      vi.doMock('node:fs/promises', async (importOriginal) => {
+        const actual = await importOriginal<typeof import('node:fs/promises')>();
+        return {
+          ...actual,
+          readFile: async (...args: Parameters<typeof actual.readFile>) => {
+            const target = String(args[0]);
+            if (target.endsWith('/pid') || target.endsWith('\\pid')) {
+              reads += 1;
+              return reads === 1 ? `${DEAD_PID}\n` : `${process.pid}\n`;
+            }
+            return await actual.readFile(...args);
+          },
+        };
+      });
+      try {
+        const { withGenerateLock: withMockedLock } = await import('../src/render/generate-lock.js');
+        await expect(withMockedLock(repo.root, async () => 'x')).rejects.toMatchObject({
+          code: 'F001_INVALID_CONFIG',
+          subject: LOCK,
+        });
+        expect(reads).toBe(2);
+      } finally {
+        vi.doUnmock('node:fs/promises');
+        vi.resetModules();
+      }
+      expect(await exists(join(repo.root, LOCK))).toBe(true);
+    } finally {
+      await repo.cleanup();
+    }
+  });
+
+  it.skipIf(skipPermissions)(
+    'reports a stale lock it cannot reclaim when the guard cannot be created',
+    async () => {
+      const repo = await lockRepo();
+      try {
+        await mkdir(join(repo.root, LOCK));
+        await writeFile(join(repo.root, LOCK, 'pid'), `${DEAD_PID}\n`, 'utf8');
+        await chmod(join(repo.root, '.farna'), 0o555);
+        let failure: unknown;
+        try {
+          await withGenerateLock(repo.root, async () => 'x');
+        } catch (error) {
+          failure = error;
+        }
+        expect(failure).toBeInstanceOf(FarnaError);
+        expect((failure as FarnaError).code).toBe('F001_INVALID_CONFIG');
+        expect((failure as FarnaError).message).toContain('cannot reclaim a stale generate lock');
+      } finally {
+        await chmod(join(repo.root, '.farna'), 0o755);
+        await repo.cleanup();
+      }
+    },
+  );
+
   it('treats a non-Error from the liveness probe as a dead owner', async () => {
     const repo = await lockRepo();
     const kill = vi.spyOn(process, 'kill').mockImplementation(() => {
