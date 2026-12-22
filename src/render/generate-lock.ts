@@ -24,6 +24,7 @@ import { assertRealDirectory, lstatOrUndefined } from '../core/paths.js';
 
 /** The file inside the lock directory that records the owning process. */
 const PID_FILE = 'pid';
+const RECLAIM_GUARD_INFIX = '.reclaim-guard';
 const RECLAIM_INFIX = '.reclaim.';
 const RELEASE_INFIX = '.release.';
 
@@ -94,18 +95,20 @@ async function readLockState(path: string, staleMs: number): Promise<'held' | 's
 }
 
 /**
- * Move a stale lock aside and delete it. Only one reclaimer can succeed: the
- * `rename` of one source to one destination is atomic, so every other racer
- * fails with `ENOENT` and retries the `mkdir` instead of deleting a lock the
- * winner has already replaced.
+ * Move a stale lock aside and delete it. A contender first creates an exclusive
+ * reclaim-guard directory, so only one reclaimer can inspect and replace the
+ * stale lock at a time. Every other contender fails with the typed lock-held
+ * error instead of renaming a lock the winner has already recreated. Under the
+ * guard the lock state is re-read, because a contender that saw the stale lock
+ * may reach the guard only after another run has already replaced it.
  */
-async function reclaim(path: string): Promise<void> {
-  const aside = `${path}${RECLAIM_INFIX}${randomUUID()}`;
+async function reclaim(path: string, staleMs: number): Promise<void> {
+  const guard = `${path}${RECLAIM_GUARD_INFIX}`;
   try {
-    await rename(path, aside);
+    await mkdir(guard, { mode: 0o755 });
   } catch (error) {
-    if (errorCode(error) === 'ENOENT') {
-      return;
+    if (errorCode(error) === 'EEXIST') {
+      throw heldError('wait for it to finish and re-run generate');
     }
     throw invalidConfig('cannot reclaim a stale generate lock', {
       subject: GENERATE_LOCK_PATH,
@@ -113,7 +116,28 @@ async function reclaim(path: string): Promise<void> {
       cause: error,
     });
   }
-  await rm(aside, { recursive: true, force: true }).catch(() => undefined);
+  try {
+    const state = await readLockState(path, staleMs);
+    if (state !== 'stale') {
+      throw heldError('wait for it to finish and re-run generate');
+    }
+    const aside = `${path}${RECLAIM_INFIX}${randomUUID()}`;
+    try {
+      await rename(path, aside);
+    } catch (error) {
+      if (errorCode(error) === 'ENOENT') {
+        return;
+      }
+      throw invalidConfig('cannot reclaim a stale generate lock', {
+        subject: GENERATE_LOCK_PATH,
+        action: 'remove the stale lock directory deliberately, then re-run generate',
+        cause: error,
+      });
+    }
+    await rm(aside, { recursive: true, force: true }).catch(() => undefined);
+  } finally {
+    await rm(guard, { recursive: true, force: true }).catch(() => undefined);
+  }
 }
 
 async function acquire(path: string, staleMs: number): Promise<void> {
@@ -144,7 +168,7 @@ async function acquire(path: string, staleMs: number): Promise<void> {
   if (state === 'unknown') {
     throw heldError('wait for it to finish and re-run generate');
   }
-  await reclaim(path);
+  await reclaim(path, staleMs);
   try {
     await mkdir(path, { mode: 0o755 });
   } catch (error_) {

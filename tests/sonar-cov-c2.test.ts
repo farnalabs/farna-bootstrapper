@@ -111,41 +111,122 @@ describe('withGenerateLock edge paths', () => {
   });
 
   it('admits exactly one of many concurrent runs against a stale lock', async () => {
+    // The race is timing-dependent, so repeat it: without serialised reclaim a
+    // racer can rename a fresh lock away and leave its owner with a raw ENOENT
+    // while writing the pid, or let two bodies run at once.
+    for (let round = 0; round < 3; round += 1) {
+      const repo = await lockRepo();
+      try {
+        await mkdir(join(repo.root, LOCK));
+        await writeFile(join(repo.root, LOCK, 'pid'), `${DEAD_PID}\n`, 'utf8');
+
+        const outcomes = await Promise.allSettled(
+          Array.from({ length: 12 }, async () =>
+            withGenerateLock(repo.root, async () => {
+              await delay(60);
+              return 'ran';
+            }),
+          ),
+        );
+
+        const fulfilled = outcomes.filter((outcome) => outcome.status === 'fulfilled');
+        const failures = outcomes.filter(
+          (outcome): outcome is PromiseRejectedResult => outcome.status === 'rejected',
+        );
+        expect(fulfilled).toHaveLength(1);
+        expect(failures).toHaveLength(11);
+        for (const failure of failures) {
+          expect(failure.reason).toBeInstanceOf(FarnaError);
+          expect((failure.reason as FarnaError).code).toBe('F001_INVALID_CONFIG');
+        }
+        expect(await exists(join(repo.root, LOCK))).toBe(false);
+        expect(await exists(join(repo.root, `${LOCK}.reclaim-guard`))).toBe(false);
+      } finally {
+        await repo.cleanup();
+      }
+    }
+  });
+
+  it('refuses a contender while another run is reclaiming the stale lock', async () => {
     const repo = await lockRepo();
     try {
       await mkdir(join(repo.root, LOCK));
       await writeFile(join(repo.root, LOCK, 'pid'), `${DEAD_PID}\n`, 'utf8');
-
-      // A dead-owner lock is reclaimable by all racers at once, and the reclaim
-      // is best-effort under a real race: two racers can occasionally both
-      // observe the stale lock and both reclaim it before either re-creates it.
-      // So this pins the invariants that hold on every platform - at least one
-      // run acquires, the rest fail typed, and the lock is cleaned up - rather
-      // than an exact winner count that depends on platform timing.
-      const outcomes = await Promise.allSettled(
-        Array.from({ length: 12 }, async () =>
-          withGenerateLock(repo.root, async () => {
-            await delay(60);
-            return 'ran';
-          }),
-        ),
-      );
-
-      const fulfilled = outcomes.filter((outcome) => outcome.status === 'fulfilled');
-      const failures = outcomes.filter(
-        (outcome): outcome is PromiseRejectedResult => outcome.status === 'rejected',
-      );
-      expect(fulfilled.length).toBeGreaterThanOrEqual(1);
-      expect(fulfilled.length + failures.length).toBe(12);
-      for (const failure of failures) {
-        expect(failure.reason).toBeInstanceOf(FarnaError);
-        expect((failure.reason as FarnaError).code).toBe('F001_INVALID_CONFIG');
-      }
-      expect(await exists(join(repo.root, LOCK))).toBe(false);
+      // Another contender owns the exclusive reclaim guard, so this run must
+      // lose as a typed lock-held failure and leave the stale lock untouched
+      // for the guard's owner to replace.
+      await mkdir(join(repo.root, `${LOCK}.reclaim-guard`));
+      await expect(withGenerateLock(repo.root, async () => 'x')).rejects.toMatchObject({
+        code: 'F001_INVALID_CONFIG',
+        subject: LOCK,
+      });
+      expect(await exists(join(repo.root, LOCK))).toBe(true);
     } finally {
       await repo.cleanup();
     }
   });
+
+  it('reports the lock held when the stale lock is replaced under the reclaim guard', async () => {
+    const repo = await lockRepo();
+    try {
+      await mkdir(join(repo.root, LOCK));
+      await writeFile(join(repo.root, LOCK, 'pid'), `${DEAD_PID}\n`, 'utf8');
+      let reads = 0;
+      vi.resetModules();
+      vi.doMock('node:fs/promises', async (importOriginal) => {
+        const actual = await importOriginal<typeof import('node:fs/promises')>();
+        return {
+          ...actual,
+          readFile: async (...args: Parameters<typeof actual.readFile>) => {
+            const target = String(args[0]);
+            if (target.endsWith('/pid') || target.endsWith('\\pid')) {
+              reads += 1;
+              return reads === 1 ? `${DEAD_PID}\n` : `${process.pid}\n`;
+            }
+            return await actual.readFile(...args);
+          },
+        };
+      });
+      try {
+        const { withGenerateLock: withMockedLock } = await import('../src/render/generate-lock.js');
+        await expect(withMockedLock(repo.root, async () => 'x')).rejects.toMatchObject({
+          code: 'F001_INVALID_CONFIG',
+          subject: LOCK,
+        });
+        expect(reads).toBe(2);
+      } finally {
+        vi.doUnmock('node:fs/promises');
+        vi.resetModules();
+      }
+      expect(await exists(join(repo.root, LOCK))).toBe(true);
+    } finally {
+      await repo.cleanup();
+    }
+  });
+
+  it.skipIf(skipPermissions)(
+    'reports a stale lock it cannot reclaim when the guard cannot be created',
+    async () => {
+      const repo = await lockRepo();
+      try {
+        await mkdir(join(repo.root, LOCK));
+        await writeFile(join(repo.root, LOCK, 'pid'), `${DEAD_PID}\n`, 'utf8');
+        await chmod(join(repo.root, '.farna'), 0o555);
+        let failure: unknown;
+        try {
+          await withGenerateLock(repo.root, async () => 'x');
+        } catch (error) {
+          failure = error;
+        }
+        expect(failure).toBeInstanceOf(FarnaError);
+        expect((failure as FarnaError).code).toBe('F001_INVALID_CONFIG');
+        expect((failure as FarnaError).message).toContain('cannot reclaim a stale generate lock');
+      } finally {
+        await chmod(join(repo.root, '.farna'), 0o755);
+        await repo.cleanup();
+      }
+    },
+  );
 
   it('treats a non-Error from the liveness probe as a dead owner', async () => {
     const repo = await lockRepo();
