@@ -249,7 +249,7 @@ export const CLAUDE_INSTRUCTIONS_REGION = 'claude-instructions';
 /**
  * The OpenCode paths this slice writes, relative to the repository root.
  * `commands` is plural and the workspace config is `opencode.jsonc`, both
- * measured at rulesync 49.0.0.
+ * measured at rulesync 53.0.0.
  */
 export const OPENCODE_DIR = '.opencode';
 export const OPENCODE_AGENTS_DIR = `${OPENCODE_DIR}/agents`;
