@@ -43,6 +43,17 @@ release may contain a breaking change; every change of that kind is listed under
 - **Documentation claims.** README, design reference, roadmap and security policy now state that
   local source generation/checking is zero-network and that explicit remote source performs one
   bounded fetch; no hosted service or telemetry is claimed.
+- **Renderer pin moved to `rulesync` 53.0.0** (from `43.20.1`). No emitted artefact changes: every
+  golden (the Claude Code agent, instructions, MCP and settings files, the V1 and V2 OpenCode agent
+  files, the V1 `opencode.jsonc` and hooks plugin, and the composed persona) is byte-identical, and
+  the committed dogfood output is unchanged. `.farna/lock.json` changes only in its recorded renderer
+  version and integrity; its schema stays version 3. `report` and `report --json` emit the same
+  shapes and cells, so the matrix and containment matchers are unchanged. The generated capability
+  page moves in its renderer-version line and its not-measured list, because the renderer now accepts
+  90 target ids (up from 81): it adds `aiderdesk`, `codexcli-plugin`, `commandcode-plugin`,
+  `copilotcli-plugin`, `freehand`, `fx`, `gitlabduo-plugin`, `rovo`, `traecn` and `warpfactory`,
+  and drops `firebender`. The renderer also gains the `models` and `workflows` features. None of
+  the new targets or features is adopted; each needs recorded demand first.
 
 ### Fixed
 

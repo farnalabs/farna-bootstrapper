@@ -354,7 +354,7 @@ URL, host or token.
 
 ### The renderer boundary
 
-`rulesync` is pinned to exactly **43.20.1** with a tarball integrity. It is imported in-process behind
+`rulesync` is pinned to exactly **53.0.0** with a tarball integrity. It is imported in-process behind
 a small port, so unit tests can substitute an independent fake renderer and exercise the failure modes
 the port exists to catch. The call is hermetic: its working directory and config path sit inside a disposable stage, so an
 ambient config cannot change the result.
@@ -421,7 +421,7 @@ Deliberately not shipped in this release:
 - multi-parent composition and multi-target guidance (a config that resolves guidance must name one
   configured target);
 - a `plugin` resource kind, and `AGENTS.md` as a managed region;
-- the full 81-target capability matrix (the generated page carries the three measured rows and lists the
+- the full 90-target capability matrix (the generated page carries the three measured rows and lists the
   unmeasured renderer ids without a capability claim);
 - model resources, task tags, persona knowledge or retrieval;
 - `patch` and `replaceWith` on a resource reference, `--accept-config` gating, and
