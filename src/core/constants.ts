@@ -191,9 +191,7 @@ export const DEFAULT_TARGET = 'claudecode' as const;
 export const OPENCODE_TARGET = 'opencode' as const;
 export const OPENCODE_V1_TARGET = 'opencodev1' as const;
 export type SupportedTarget =
-  | typeof DEFAULT_TARGET
-  | typeof OPENCODE_TARGET
-  | typeof OPENCODE_V1_TARGET;
+  typeof DEFAULT_TARGET | typeof OPENCODE_TARGET | typeof OPENCODE_V1_TARGET;
 /** The supported targets as a tuple, so a schema can validate against exactly them. */
 export const TARGET_ENUM = [DEFAULT_TARGET, OPENCODE_TARGET, OPENCODE_V1_TARGET] as const;
 export const SUPPORTED_TARGETS: readonly SupportedTarget[] = TARGET_ENUM;
@@ -499,14 +497,7 @@ export const ID_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const ID_MAX_LENGTH = 64;
 
 export type Capability =
-  | 'rule'
-  | 'mcp'
-  | 'skill'
-  | 'command'
-  | 'permission'
-  | 'hook'
-  | 'model'
-  | 'guidance';
+  'rule' | 'mcp' | 'skill' | 'command' | 'permission' | 'hook' | 'model' | 'guidance';
 
 /**
  * Every resource kind a persona reference may name. `guidance` is a workspace
