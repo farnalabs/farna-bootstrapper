@@ -354,7 +354,7 @@ URL, host or token.
 
 ### The renderer boundary
 
-`rulesync` is pinned to exactly **53.0.0** with a tarball integrity. It is imported in-process behind
+`rulesync` is pinned to exactly **60.0.1** with a tarball integrity. It is imported in-process behind
 a small port, so unit tests can substitute an independent fake renderer and exercise the failure modes
 the port exists to catch. The call is hermetic: its working directory and config path sit inside a disposable stage, so an
 ambient config cannot change the result.

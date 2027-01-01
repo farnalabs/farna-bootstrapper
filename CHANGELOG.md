@@ -54,6 +54,17 @@ release may contain a breaking change; every change of that kind is listed under
   `copilotcli-plugin`, `freehand`, `fx`, `gitlabduo-plugin`, `rovo`, `traecn` and `warpfactory`,
   and drops `firebender`. The renderer also gains the `models` and `workflows` features. None of
   the new targets or features is adopted; each needs recorded demand first.
+- **Renderer pin moved to `rulesync` 60.0.1** (from `53.0.0`). No emitted artefact bytes change:
+  every golden (the Claude Code agent, instructions, MCP and settings files, the V1 and V2 OpenCode
+  agent files, the V1 `opencode.jsonc` and hooks plugin, and the composed persona) and the committed
+  `.claude/agents/maintainer.md` and `.opencode/agents/maintainer.md` stay byte-identical.
+  `.farna/lock.json` changes only in its recorded renderer version and integrity; its schema stays
+  version 3. `report` and `report --json` emit the same shapes and cells, so the matrix and
+  containment matchers are unchanged apart from updated measurement comments. The generated
+  capability page moves in its renderer-version line and its not-measured list: the renderer still
+  accepts 90 target ids, dropping `tabnine` and adding `kimchi`. `rulesync` 60.0.1 pins
+  the vulnerable `js-yaml-v4` alias at 4.3.2, so `package.json` overrides it to `js-yaml` 4.3.3
+  (GHSA-2xrw-5p2q-h55j); the installed renderer itself is unchanged.
 
 ### Fixed
 
