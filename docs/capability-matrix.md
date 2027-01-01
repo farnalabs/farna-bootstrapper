@@ -11,7 +11,7 @@ proves a refusal. The harness remains the authority on runtime behaviour.
 `unknown` is never a tick. A cell marked `[?]` was not measured, and an id in the not-measured
 list below carries no capability claim at all.
 
-Generated from farna-bootstrapper 0.5.1 against renderer rulesync 53.0.0, matrix schema version 1.
+Generated from farna-bootstrapper 0.5.1 against renderer rulesync 60.0.1, matrix schema version 1.
 
 ## Emissions
 
@@ -185,6 +185,7 @@ so this is a count of ids, not a count of harnesses.
 - `jcode`
 - `junie`
 - `kilo`
+- `kimchi`
 - `kimi-code`
 - `kimi-code-plugin`
 - `kiro`
@@ -208,7 +209,6 @@ so this is a count of ids, not a count of harnesses.
 - `roo`
 - `rovo`
 - `rovodev`
-- `tabnine`
 - `takt`
 - `theia`
 - `trae`
